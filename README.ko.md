@@ -1,20 +1,43 @@
-# Independent Production
+# 에이전트 스킬
 
-[English](README.md) · [사이트 제작 기준](skills/independent-production/references/website.md) · [로고 제작 기준](skills/independent-production/references/logo.md)
+[English](README.md)
 
-같은 제품 자료를 여러 제작자에게 따로 전달하고 **웹사이트와 브랜드 로고**를 실제 사용 조건에서 비교하는 에이전트 스킬입니다. 화면 구성이나 로고 모양은 제작자가 결정합니다.
+| 스킬 | 사용할 때 |
+| --- | --- |
+| [근거 기반 연구와 검증](skills/evidence-research/SKILL.md) | 대안을 비교하고 원자료로 판단을 검증하거나, 변경이 실제 사용에 도움이 됐는지 확인할 때 |
+| [독립 제작과 비교](skills/independent-production/SKILL.md) | 같은 자료를 여러 제작자에게 따로 전달해 웹사이트와 브랜드 로고를 만들고 실제 사용 조건에서 비교할 때 |
 
 ## 설치
 
-사용할 프로젝트 폴더에서 [skills.sh CLI](https://skills.sh/docs/cli)를 실행하세요.
+사용할 프로젝트 폴더에서 원하는 스킬의 [skills.sh CLI](https://skills.sh/docs/cli) 명령을 실행하세요.
+
+```sh
+npx skills add jabdori/skills --skill evidence-research
+```
 
 ```sh
 npx skills add jabdori/skills --skill independent-production
 ```
 
-설치 전에 목록만 보려면 `npx skills add jabdori/skills --list`를 실행하세요. 특정 에이전트를 지정하려면 설치 명령 뒤에 `-a codex` 또는 `-a claude-code`를 붙입니다. 현재 사용자의 여러 프로젝트에서 쓰려면 `-g`를 추가할 수 있습니다.
+두 스킬의 목록만 보려면 `npx skills add jabdori/skills --list`를 실행하세요. 특정 에이전트를 지정하려면 설치 명령 뒤에 `-a codex` 또는 `-a claude-code`를 붙입니다. 현재 사용자의 여러 프로젝트에서 쓰려면 `-g`를 추가할 수 있습니다.
 
-## 이렇게 요청하세요
+## 근거 기반 연구와 검증
+
+결정할 문제와 사용할 수 있는 자료부터 알려 주세요. 에이전트가 가정을 확인하고 반례를 찾은 뒤, 판단에 필요한 만큼만 검증합니다.
+
+```text
+$evidence-research 새 접수 절차를 도입할지 판단해 줘.
+같은 사례에서 기존 방식과 비교하고, 개선된 경우와 악화된 경우를 따로 보여 줘.
+누락된 관측과 자료로 확인할 수 있는 범위를 밝혀 줘. 이번에는 읽기만 해 줘.
+```
+
+[연구 결정서](skills/evidence-research/assets/decision.md)에 결과를 보기 전 판단 기준을 남기고, [인계 양식](skills/evidence-research/assets/handoff.md)에 미결 조건과 승인 범위를 정리할 수 있습니다. 선택 사항인 [검산 도구](skills/evidence-research/references/checks.md)는 파일의 판과 비교 결과, 검토 기록을 로컬에서 대조합니다. 검산을 통과해도 주장의 진위와 실제 실행 권한은 따로 확인해야 합니다.
+
+## 독립 제작과 비교
+
+[사이트 제작 기준](skills/independent-production/references/website.md) · [로고 제작 기준](skills/independent-production/references/logo.md)
+
+### 이렇게 요청하세요
 
 기획서가 있으면 첨부하세요. 기존 자료에 없는 정보 중 결과를 바꾸는 부분만 추가로 알려 주면 됩니다. 도구별 호출 방식에 맞춰 스킬 이름을 사용하세요.
 
@@ -41,7 +64,7 @@ $independent-production 선택한 사이트와 로고를 유지하고 첨부한 
 메뉴 문제를 고쳐 줘. 같은 화면 크기에서 변경 전후를 비교해 줘.
 ```
 
-## 준비할 정보
+### 준비할 정보
 
 | 구분 | 알고 있는 만큼 제공할 내용 |
 | --- | --- |
@@ -52,10 +75,18 @@ $independent-production 선택한 사이트와 로고를 유지하고 첨부한 
 | 개선 | 기준 파일과 버전, 유지할 부분, 바꿀 문제와 재현 조건 |
 | 비교 | 후보 수, 지정할 모델이나 도구, 레퍼런스에서 비교할 점, 공개 허용 범위 |
 
-## 실행과 한계
+### 실행과 한계
 
 스킬은 조율자가 사용합니다. 새 세션과 작업 공간을 분리할 수 있는 환경에서 모델별로 따로 제작하고, 완성본을 같은 조건에서 확인합니다. 분리가 어려우면 다른 환경에 전달할 의뢰문만 만들거나 단일 제작으로 진행할 수 있습니다. 스킬을 설치해도 모델이 자동으로 연결되거나 전역 권한이 바뀌지 않습니다.
 
 선택 사항인 [자료 준비 도구](skills/independent-production/references/packets.md)는 Python 3.9 이상에서 외부 패키지 없이 동작합니다. 지정한 파일만 복사하고 모델마다 목표와 자료 목록의 순서를 달리해 의뢰문을 작성합니다. 파일 검사값으로 원본과 사본의 일치를 확인할 수 있습니다. 실행 환경의 접근 차단과 실제 모델 확인은 별도로 필요합니다.
 
 프로젝트별 문서, 이전 작업, 조사 이미지와 만들어진 의뢰 묶음은 개인 작업 공간에 두세요. 제출한 원본을 각각 보존하고, 사용할 안의 선택과 외부 공개 결정을 구분합니다.
+
+## 개발
+
+저장소 최상위 폴더에서 Python 3.9 이상으로 두 스킬의 시험을 함께 실행할 수 있습니다.
+
+```sh
+python3 -B -m unittest discover -s tests -v
+```
