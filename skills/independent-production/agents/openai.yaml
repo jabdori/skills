@@ -1,0 +1,4 @@
+interface:
+  display_name: "Independent Production"
+  short_description: "Create and compare independent websites and logos"
+  default_prompt: "Use $independent-production to prepare a website or logo brief from my sources and compare independent results."

@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.venv/
+.project-data/
+.runs/
+.env
+.env.*
