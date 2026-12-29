@@ -1,0 +1,815 @@
+"""The shared coordinator. Data is replayed from Study batches, never an external queue."""
+from collections import defaultdict
+import html
+import re
+from research import require, obj, label, string
+from coord import Coordinator, TYPES, QUIET, keys, artifacts, identity
+
+CONTROL = TYPES + ("charter", "source", "direction", "contract")
+CHANNELS = ("original", "followup", "correction", "side", "independent", "comment", "insight")
+FIELDS = ("현재 작업", "왜 이 작업인가", "확인한 범위", "다음 결정", "진행 범위")
+INTRO = ("전체 목표와 단계별 완료 조건", "총괄이 매번 확인할 일")
+REASONING = "현장에서 확인할 여섯 가지 판단"
+QUESTIONS = ("처음 찾을 자료", "관계의 의미", "조사 종료 조건", "주장을 지지하는 범위", "판단과 수락의 책임", "개선과 철회")
+MATERIAL = ("instruction", "correction", "withdraw", "candidate", "plan", "pause", "resume")
+EDITORS = ("charter", "source", "direction", "contract")
+
+
+def markdown(value):
+    s = html.escape(str(value)).replace("\n", " ").replace("\r", " ")
+    return re.sub(r"([\\|\[\]\x60*_])", r"\\\1", s)
+
+
+def links(doc, known, goals=None):
+    require(
+        not re.search(r"!\[|<\s*(?:script|img|iframe)\b", doc, re.I),
+        "embed only curated source links",
+    )
+
+    def render(m):
+        key = m[2]
+        prefix, sep, dest = key.partition(":")
+        if prefix == "current":
+            require(goals and dest in goals, "unknown current goal")
+            row = goals[dest]
+            require(
+                row["decision"] and row["decision"] == row["last"],
+                "update this goal's decision first",
+            )
+            dest = row["decision"]
+        elif prefix == "past":
+            require(dest in known, "unknown historical event")
+        else:
+            require(prefix == "event", "use event:, current: or past:")
+        require(sep and dest in known, "link to an existing record")
+        return "[" + markdown(m[1]) + "](#ref-" + dest + ")"
+
+    return re.sub(r"\[([^\]\n]*)\]\(([^)\n]+)\)", render, doc)
+
+
+def check_references(text, book):
+    for rid in re.findall(r"\]\(event:([^)]+)\)", text):
+        ref = book.events.get(rid)
+        if ref and ref["kind"] == "decision":
+            state = book.goals[ref["goal"]]
+            require(
+                state["decision"] == rid and state["last"] == rid,
+                "outdated decision: use current:GOAL or past:EVENT explicitly",
+            )
+
+
+def fields_in(body, fields):
+    for field in fields:
+        rows = re.findall(r"^- " + field + r"[ \t]*·[ \t]*([^\n]*)$", body, re.M)
+        require(len(rows) == 1 and rows[0].strip(), "missing or repeated current field " + field)
+
+
+def narrative(text, known, titles, goals=None, writing=False):
+    require(text.startswith("# ") and not re.search(r"\{\{[^}]+}}", text), "fill the manuscript")
+    headings = list(re.finditer(r"^## ([^\n]+)$", text, re.M))
+    require(
+        len(headings) >= 12 and headings[0][1].strip() == "현재 판단",
+        "keep current judgment and the eleven core chapters",
+    )
+    current = text[headings[0].end() : headings[1].start()]
+    # Pre-upgrade records must still reproduce the exact view they sealed.
+    full = writing or headings[1][1].strip() == INTRO[0]
+    if full:
+        fields_in(current, (*FIELDS, "최종 복원 확인"))
+        require(
+            len(headings) >= 15
+            and tuple(h[1].strip() for h in headings[1:3]) == INTRO
+            and headings[-1][1].strip() == REASONING,
+            "keep the two coordinator sections and six judgments",
+        )
+        for n in (1, 2):
+            require(
+                text[headings[n].end() : headings[n + 1].start()].strip(),
+                "empty coordinator section",
+            )
+        fields_in(text[headings[-1].end() :], QUESTIONS)
+        body = headings[3:-1]
+        end = headings[-1].start()
+    else:
+        for field in FIELDS:
+            rows = re.findall(r"^- " + field + r"\s*·\s*(.+)$", current, re.M)
+            require(
+                len(rows) == 1 and rows[0].strip(), "missing or repeated current field " + field
+            )
+        body = headings[1:]
+        end = len(text)
+    new = []
+    for n, h in enumerate(body, 1):
+        title = h[1].strip()
+        require(
+            title.startswith(str(n) + ". ")
+            and text[h.end() : (body[n].start() if n < len(body) else end)].strip(),
+            "missing, empty or reordered chapter " + str(n),
+        )
+        new.append(title)
+    require(new[: len(titles)] == titles, "historical chapter title removed or reordered")
+    return links(text, known, goals), current.strip(), new, full
+
+
+class Workflow:
+    def __init__(self):
+        self.team = None
+        self.sources = {}
+        self.catalog = []
+        self.contracts = {}
+        self.chapters = []
+        self.text = self.current = self.brief_text = ""
+        self.changes = []
+        self.dirty = set()
+        self.effects = {}
+        self.by_goal = defaultdict(list)
+        self.relations = defaultdict(set)
+        self.full = False
+        self.revision = None
+        self.direction_number = 0
+
+    def scope(self, book):
+        return dict(
+            lead=self.team.lead,
+            models=self.team.models,
+            limits=self.team.limits,
+            contracts=self.contracts,
+            goals=[
+                dict(
+                    id=gid,
+                    text=book.events[gid]["text"],
+                    origin=book.events[gid]["origin"],
+                    criterion=book.events[gid]["criterion"],
+                    needs=g["needs"],
+                    parent=g["parent"],
+                    **(
+                        dict(owner=book.events[gid]["by"], next=book.events[gid]["next"])
+                        if self.full
+                        else {}
+                    ),
+                )
+                for gid, g in book.goals.items()
+            ],
+            sources=[
+                dict(
+                    id=i,
+                    channel=s["channel"],
+                    goals=s["goals"],
+                    files=s["files"],
+                    origin=s["origin"],
+                    supersedes=s["supersedes"],
+                    parts=[f["part"] for f in book.events[i]["files"]],
+                )
+                for i, s in self.sources.items()
+            ],
+        )
+
+    def bind(self, a, b):
+        self.relations[a].add(b)
+
+    def owner(self, e):
+        self.team.lead_only(e)
+
+    def register(self, book, e, d):
+        g = e["goal"]
+        obj(d, "after priority approval reviews families controls", "goal contract")
+        after = keys(d["after"], "prerequisite goals")
+        require(g not in after and all(x in book.goals for x in after), "bad prerequisite")
+        require(g not in self.contracts, "keep original gate; add a supplementary goal")
+        for f in ("priority", "reviews", "families"):
+            require(type(d[f]) is int and d[f] >= 0, "nonnegative priority or review count")
+        require(d["families"] <= d["reviews"], "family count exceeds required reviewers")
+        label(d["approval"])
+        require(
+            set(keys(d["controls"], "controls"))
+            <= {"experiment", "product", "audit", "screen", "overlap"},
+            "unknown control",
+        )
+        if d["reviews"]:
+            require("review" in book.goals[g]["needs"], "require review in goal")
+        if "experiment" in d["controls"]:
+            require("run" in book.goals[g]["needs"], "experiment requires run")
+        if "overlap" in d["controls"]:
+            require("product" in d["controls"], "link overlap to the observed delivery")
+        if "product" in d["controls"]:
+            require(
+                {"apply", "verify", "use"} <= set(book.goals[g]["needs"]),
+                "delivery requires apply, verify and use",
+            )
+        self.contracts[g] = d
+        stack = list(after)
+        seen = set()
+        while stack:
+            item = stack.pop()
+            require(item != g, "circular dependency")
+            if item not in seen:
+                seen.add(item)
+                stack.extend(self.contracts.get(item, {}).get("after", []))
+                stack.extend(book.goals[item]["children"])
+
+    def dependencies(self, book, gid):
+        dep = self.contracts.get(gid, {}).get("after", [])
+        return [x for x in dep if book.goals[x]["state"] != "met" or book.paused(x)]
+
+    def observe(self, book, e):
+        if not self.team:
+            return
+        k, i = e["kind"], e["id"]
+        g = e.get("goal", i)
+        if k == "handoff":
+            self.by_goal[g].append(i)
+            for ref in e.get("refs", []):
+                self.bind(ref, i)
+            return
+        if k in MATERIAL or k in ("run", "review", "objection", "gap"):
+            self.team.invalidate([gid for gid in book.goals if g in book.ancestors(gid)])
+        for q in book.ancestors(g):
+            if q != g:
+                self.team.invalidate({q})
+        self.dirty.update(book.ancestors(g))
+        if k == "goal":
+            self.by_goal[i] = []
+            if e.get("parent"):
+                self.bind(e["parent"], i)
+        if k in ("instruction", "correction", "withdraw", "pause", "resume"):
+            self.add_source(
+                e,
+                dict(
+                    channel="correction" if k == "correction" else "followup",
+                    goals=[g],
+                    origin=e["origin"],
+                    supersedes=[],
+                ),
+            )
+        for ref in e.get("refs", []):
+            self.bind(ref, i)
+        if k in ("run", "review", "apply", "verify", "use"):
+            self.bind(e["target"], i)
+        self.by_goal[g].append(i)
+
+    def add_source(self, e, d):
+        obj(d, "channel goals origin supersedes", "source record")
+        require(
+            d["channel"] in CHANNELS and string(d["origin"], "source location") and artifacts(e),
+            "attach authorized source bytes and origin",
+        )
+        keys(d["goals"], "mapped goals")
+        require(e["goal"] in d["goals"], "unmapped source goal")
+        for ref in keys(d["supersedes"], "superseded sources"):
+            require(ref in self.sources and ref in e.get("refs", []), "unknown superseded input")
+        self.sources[e["id"]] = dict(d, files=[f["sha256"] for f in e["files"]])
+        self.dirty.update(d["goals"])
+
+    def update(self, book, e, number):
+        k, i, g = e["kind"], e["id"], e["goal"]
+        d = e["data"]
+        require(isinstance(d, dict), "operational data object required")
+        if k == "charter":
+            obj(d, "sources models limits", "charter")
+            require(
+                self.team is None and g == next(iter(book.goals)) and artifacts(e),
+                "pin the original instructions once on the top goal",
+            )
+            self.catalog = keys(d["sources"], "ordered initial source IDs")
+            require(self.catalog, "declare initial source inventory")
+            self.team = Coordinator(d, e["by"])
+            self.dirty.update(book.goals)
+            for row in book.goals.values():
+                if row["state"] == "met":
+                    row["state"] = "open"
+                    row["next"] = "운영 기준에 맞춰 다시 검증"
+                    row["latest"] = {}
+            for n, old in book.history:
+                if old["kind"] == "instruction" and artifacts(old):
+                    self.add_source(
+                        old,
+                        dict(
+                            channel="original",
+                            goals=[old["goal"]],
+                            origin=old["origin"],
+                            supersedes=[],
+                        ),
+                    )
+                for ref in old.get("refs", []):
+                    self.bind(ref, old["id"])
+                self.by_goal[old.get("goal", old["id"])].append(old["id"])
+        else:
+            require(self.team, "declare the charter first")
+            if k in EDITORS:
+                self.owner(e)
+            if k == "contract":
+                self.register(book, e, d)
+            elif k == "source":
+                require(all(x in book.goals for x in d.get("goals", [])), "source target missing")
+                self.add_source(e, d)
+                self.team.invalid.update(d["supersedes"])
+                affected = set(d["goals"])
+                for old in d["supersedes"]:
+                    affected.update(self.sources[old]["goals"])
+                revoke = bool(d["supersedes"] or d["channel"] == "correction")
+                if revoke:
+                    self.team.invalid.update(
+                        k
+                        for k, r in book.events.items()
+                        if r.get("goal") in affected
+                        and r["kind"] in ("instruction", "correction", "resume")
+                    )
+                self.reopen(book, affected, i, reset=revoke)
+            elif k == "direction":
+                self.edit(book, e, d, number)
+            else:
+                if k not in QUIET:
+                    require(not self.stopped(book, g), "paused or withdrawn scope")
+                if k in ("launch", "intent", "submit"):
+                    if k == "intent":
+                        self.review_gate(book, e, g, self.contracts[g])
+                        require(
+                            not self.team.gaps(g), "unsettled prerequisites before external action"
+                        )
+                    require(
+                        g in self.contracts and not self.dependencies(book, g),
+                        "contract or prerequisite needed",
+                    )
+                self.team.apply(book, e, d, book.times[number])
+                if (k == "task" or k == "board" or k == "intent") and book.goals[g][
+                    "state"
+                ] == "met":
+                    self.reopen(book, {g}, i, reset=False)
+        for r in e.get("refs", []):
+            self.bind(r, i)
+        if k in ("task", "board", "consent", "grant", "intent") and d.get("target"):
+            self.bind(d["target"], i)
+        # Source membership is a label, not a backwards dependency onto its original goal.
+        self.by_goal[g].append(i)
+        if k != "direction":
+            self.dirty.update(book.ancestors(g))
+
+    def reopen(self, book, goals, eid, reset):
+        affected = set()
+        for gid in goals:
+            affected.update(book.ancestors(gid))
+            if reset:
+                book.goals[gid].update(target=None, plan=None)
+        self.dirty.update(affected)
+        self.team.invalidate(affected)
+        for gid in affected:
+            a = book.goals[gid]
+            if a["state"] != "withdrawn":
+                a.update(state="open", last=eid)
+                if self.revision:
+                    a["next"] = "새 근거와 기존 결정 대조"
+                if reset or gid not in goals:
+                    a["latest"] = {}
+                if eid not in a["pending"]:
+                    a["pending"].append(eid)
+
+    def stopped(self, book, g):
+        return book.paused(g) or any(book.goals[k]["withdrawal"] for k in book.ancestors(g))
+
+    def edit(self, book, e, d, n):
+        obj(d, "goals effects next", "direction change")
+        require(
+            e["goal"] == next(iter(book.goals)) and artifacts(e),
+            "attach the lead's full manuscript",
+        )
+        touched = set(keys(d["goals"], "changed decisions"))
+        require(
+            touched and self.dirty <= touched <= book.goals.keys(),
+            "include every affected goal and its ancestors",
+        )
+        require(
+            isinstance(d["effects"], dict) and d["effects"].keys() <= self.sources.keys(),
+            "unknown source effect",
+        )
+        for key, effect in d["effects"].items():
+            string(effect, "explain how the source changed or preserved the decision")
+            self.effects[key] = effect
+        require(set(self.effects) == self.sources.keys(), "unreconciled source")
+        require(set(d["effects"]) <= set(e.get("refs", [])), "link each new source judgment")
+        require(
+            list(self.sources)[: len(self.catalog)] == self.catalog,
+            "initial source order or coverage mismatch",
+        )
+        require(
+            any(s["channel"] == "original" for s in self.sources.values()),
+            "original request not recorded",
+        )
+        require(set(book.goals) == set(self.contracts), "goal contract missing")
+        covered = set(x for src in self.sources.values() for x in src["goals"])
+        require(book.initial_goals <= covered, "not all original goals mapped to input")
+        for gid in touched:
+            goal = book.goals[gid]
+            require(goal["last"] in e.get("refs", []), "cite the current record of " + gid)
+            if goal["decision"] and goal["last"] == goal["decision"]:
+                self.bind(goal["decision"], e["id"])
+        chapter = book.attachments[e["files"][0]["sha256"]].read_text(encoding="utf-8")
+        if book.writing:
+            check_references(chapter, book)
+        content, current, titles, self.full = narrative(
+            chapter, book.events, self.chapters, book.goals, writing=book.writing
+        )
+        require(
+            current != self.current,
+            "update the current judgment including the reason for retaining it",
+        )
+        self.text, self.current, self.chapters = content, current, titles
+        self.brief_text = re.sub(
+            r"\[([^\]]+)\]\(#ref-([^)]+)\)", r"\1 (\2)", links(current, book.events, book.goals)
+        )
+        self.changes.append((n, e["id"], d["goals"], e["text"], string(d["next"], "next action")))
+        self.revision = e["id"]
+        self.direction_number = n
+        self.dirty.clear()
+
+    def before(self, book, e):
+        if not self.team or e["kind"] == "goal":
+            return
+        k, g = e["kind"], e["goal"]
+        goal = book.goals[g]
+        if k == "assignment":
+            raise ValueError("use a tracked task in a managed project")
+        if k in ("apply", "use", "decision", "run", "verify", "review"):
+            if k == "review" and e["result"] == "pass":
+                require(
+                    identity(e["by"]) != identity(self.contracts[g]["approval"]),
+                    "review must not be signed by the final approver",
+                )
+            rule = self.contracts.get(g)
+            require(rule, "missing project contract")
+            if k == "decision" and e["state"] in ("met", "withdrawn"):
+                require(identity(e["by"]) == identity(rule["approval"]), "incorrect final approver")
+                require(not self.team.gaps(g), "outstanding assignments, resources or accounting")
+                if e["state"] == "met":
+                    require(not self.dependencies(book, g), "prerequisite incomplete")
+                    self.review_gate(book, e, g, rule)
+            if k in ("apply", "use") and e["result"] == "pass":
+                require(not self.dependencies(book, g) and not goal["gaps"], "open conditions")
+                if "review" in goal["needs"]:
+                    r = goal["latest"].get("review")
+                    require(
+                        r and r in e.get("refs", []) and book.events[r]["result"] == "pass",
+                        "check the reviewed edition before adoption",
+                    )
+                self.review_gate(book, e, g, rule)
+            if k != "decision" and e["result"] == "pass":
+                if k == "run" and "experiment" in rule["controls"]:
+                    from experiment import evidence
+
+                    evidence(book, e)
+                if k in ("apply", "use", "verify") and "product" in rule["controls"]:
+                    from product import evidence
+
+                    evidence(book, e)
+                    if k == "use" and "overlap" in rule["controls"]:
+                        from overlap import evidence as coverage
+
+                        coverage(book, e)
+        if k == "decision":
+            require(
+                identity(e["by"])
+                in (identity(self.team.lead), identity(self.contracts[g]["approval"])),
+                "coordinator or decision authority required",
+            )
+
+    def review_gate(self, book, e, g, rule):
+        controls = rule["controls"]
+        if not rule["reviews"] and not {"audit", "screen"}.intersection(controls):
+            return
+        v = book.goals[g]["target"]
+        last = next(
+            (
+                (key, b)
+                for key, b in reversed(list(self.team.batches.items()))
+                if b["goal"] == g and b["target"] == v
+            ),
+            None,
+        )
+        require(last and last[0] in e.get("refs", []), "cite collected findings for this edition")
+        key, b = last
+        require(b["run"] == book.goals[g]["latest"].get("run"), "board precedes latest run")
+        require(
+            not b["pending"]
+            and b["roles"].get("reviewer", 0) >= rule["reviews"]
+            and b["observed_families"] >= rule["families"],
+            "unresolved findings or insufficient reviews",
+        )
+        if rule["reviews"]:
+            rid = book.goals[g]["latest"].get("review")
+            require(
+                rid and identity(book.events[rid]["by"]) in b["actors"],
+                "review must correspond to the collected panel",
+            )
+        if "audit" in controls:
+            require(b["roles"].get("auditor", 0), "separate audit required")
+        if "screen" in controls:
+            require(b["roles"].get("screen", 0), "separate user-surface review required")
+
+    def late(self, book):
+        return [k for k, v in self.team.reports.items() if v["status"] == "late"]
+
+    def issues(self, book):
+        missing = ["direction:" + x for x in sorted(self.dirty)]
+        if not self.revision:
+            missing.append("no-current-manuscript")
+        for goal, g in book.goals.items():
+            if goal not in self.contracts:
+                missing.append("contract:" + goal)
+            if g["state"] == "met":
+                if self.dependencies(book, goal):
+                    missing.append("changed-prerequisite:" + goal)
+                if goal in self.contracts:
+                    try:
+                        self.review_gate(
+                            book, book.events[g["decision"]], goal, self.contracts[goal]
+                        )
+                    except ValueError:
+                        missing.append("panel:" + goal)
+        return missing + self.team.gaps()
+
+    def worklist(self, book):
+        todo = []
+        for goal, g in book.goals.items():
+            priority = self.contracts.get(goal, {}).get("priority", 0)
+            missing = self.dependencies(book, goal)
+            current = [
+                x
+                for x, t in self.team.tasks.items()
+                if t["goal"] == goal and t["state"] not in ("accepted", "rejected", "cancelled")
+            ]
+            incomplete = [
+                key for key in g["children"] if book.goals[key]["state"] not in ("met", "withdrawn")
+            ]
+            action = g["next"]
+            if g["withdrawal"] and g["state"] == "withdrawn":
+                continue
+            if self.stopped(book, goal):
+                state = "stopped"
+            elif self.team.gaps(goal):
+                state = "reconcile"
+            elif missing or incomplete:
+                state = "prerequisite"
+            elif goal in self.dirty or not self.revision:
+                state = "update"
+            elif g["state"] in ("blocked", "unverified"):
+                state = "resolve"
+            elif g["state"] in ("met", "withdrawn"):
+                continue
+            else:
+                state = "owner-action"
+            todo.append(
+                dict(
+                    goal=goal,
+                    owner=g["owner"],
+                    priority=priority,
+                    state=state,
+                    next=action,
+                    dependencies=missing + incomplete,
+                    tasks=current,
+                    issues=self.team.gaps(goal),
+                )
+            )
+        global_items = self.team.gaps()
+        missing = sorted(set(global_items) - {item for row in todo for item in row["issues"]})
+        if missing:
+            todo.append(
+                dict(
+                    goal=next(iter(book.goals)),
+                    owner=self.team.lead,
+                    priority=0,
+                    state="reconcile",
+                    next="전체 배정 목록과 원자료·미결 상태 대조",
+                    dependencies=[],
+                    tasks=[],
+                    issues=missing,
+                )
+            )
+        order = ["reconcile", "owner-action", "resolve", "update", "prerequisite", "stopped"]
+        return sorted(todo, key=lambda r: (order.index(r["state"]), r["priority"], r["goal"]))
+
+    def trace(self, book, token):
+        require(token in book.events, "unknown event")
+        back = defaultdict(set)
+        for key, v in self.relations.items():
+            for dst in v:
+                back[dst].add(key)
+
+        def walk(graph):
+            seen = set([token])
+            frontier = [token]
+            while frontier:
+                for new in graph.get(frontier.pop(), ()):
+                    if new not in seen:
+                        seen.add(new)
+                        frontier.append(new)
+            return [r for r in book.events if r in seen and r != token]
+
+        related = walk(self.relations)
+        affected = {book.events[k].get("goal", k) for k in related}
+        affected.update(self.sources.get(token, {}).get("goals", []))
+        return dict(
+            event=token, upstream=walk(back), downstream=related, affected_goals=sorted(affected)
+        )
+
+    def status(self, book):
+        return dict(
+            manuscript=self.revision,
+            source_count=len(self.sources),
+            checks=self.issues(book),
+            dispatches={
+                key: {
+                    field: row.get(field)
+                    for field in (
+                        "task",
+                        "host",
+                        "run",
+                        "remote",
+                        "state",
+                        "resource",
+                        "model",
+                        "model_source",
+                        "runtime",
+                        "family",
+                        "actual_family",
+                        "retry",
+                        "charge",
+                    )
+                }
+                for key, row in self.team.attempts.items()
+            },
+            next=self.worklist(book),
+            costs=self.team.balance(),
+            late=self.late(book),
+            tasks={i: t["state"] for i, t in self.team.tasks.items()},
+            panels=self.team.batches,
+            actions={i: v["state"] for i, v in self.team.intents.items()},
+        )
+
+    def render(self, book):
+        text = self.text.rstrip() if self.text else "# 현재 판단 작성 전"
+
+        # Only trusted event IDs may become links. Other cell content stays escaped.
+        def link(key):
+            require(key in book.events, "unknown event in operating table")
+            return "[" + markdown(key) + "](#ref-" + key + ")"
+
+        if self.full:
+            requests = " · ".join(
+                link(k) for k, v in self.sources.items() if v["channel"] == "original"
+            )
+            header = "## " + INTRO[0]
+            text = re.sub(
+                r"^##[ \t]+" + re.escape(INTRO[0]) + r"[ \t]*$",
+                lambda _: header + "\n\n최초 지시 " + requests,
+                text,
+                count=1,
+                flags=re.M,
+            )
+        lines = [text, "", "기록판 " + book.heads[-1], ""]
+        if self.dirty:
+            lines += ["**본문과 대조가 필요한 목표**  " + ", ".join(sorted(self.dirty)), ""]
+
+        def table(title, columns, rows, references=None):
+            lines.extend(
+                [
+                    "## " + title,
+                    "",
+                    "| " + " | ".join(columns) + " |",
+                    "|" + ("---|" * len(columns)),
+                ]
+            )
+            for index, row in enumerate(rows):
+                cells = list(map(markdown, row))
+                if self.full and references:
+                    for col, target in references[index].items():
+                        cells[col] = target
+                lines.append("| " + " | ".join(cells) + " |")
+            lines.append("")
+
+        def goal_links(g):
+            item = g["decision"]
+            ref = link(item) + " " + markdown(book.events[item]["text"]) if item else "미판정"
+            if item and item != g["last"]:
+                ref = "직전 판단 " + ref
+            deps = ", ".join(link(k) for k in self.contracts.get(g["id"], {}).get("after", []))
+            stages = ", ".join(k + " " + link(v) for k, v in g["stages"].items())
+            return {
+                0: link(g["id"]) + " " + markdown(book.events[g["id"]]["text"]),
+                1: ref + " · 최근 " + link(g["last"]),
+                3: (deps or "선행 없음") + " / " + (stages or "단계 근거 대기"),
+                6: markdown(g["state"])
+                + (" · " + link(item) if item and item == g["last"] else ""),
+            }
+
+        table(
+            "목표별 결정과 완료 기준",
+            ["목표", "근거와 현재 판단", "담당", "선행 조건과 상태", "완료 기준", "다음 행동", "판정"],
+            [
+                [
+                    g["id"] + " " + book.events[g["id"]]["text"],
+                    (
+                        g["decision"] + " " + book.events[g["decision"]]["text"]
+                        if g["decision"]
+                        else "미판정"
+                    )
+                    + " · 최근 "
+                    + g["last"],
+                    g["owner"],
+                    ", ".join(self.contracts.get(g["id"], {}).get("after", []))
+                    + " / "
+                    + str(g["stages"]),
+                    book.events[g["id"]]["criterion"],
+                    g["next"],
+                    g["state"],
+                ]
+                for g in book.summary()["goals"]
+            ],
+            [goal_links(g) for g in book.summary()["goals"]] if self.full else None,
+        )
+        table(
+            "지시·정정·검토 의견과 실제 영향",
+            ["ID", "종류", "출처", "목표", "변경 또는 유지 이유"],
+            [
+                [k, x["channel"], x["origin"], ", ".join(x["goals"]), self.effects.get(k, "미대조")]
+                for k, x in self.sources.items()
+            ],
+            [
+                {0: link(k), 3: ", ".join(link(t) for t in x["goals"])}
+                for k, x in self.sources.items()
+            ]
+            if self.full
+            else None,
+        )
+        table(
+            "실제 배정과 회수",
+            ["과제", "목표", "역할", "담당", "최근 시도", "회수 판정"],
+            [
+                [i, t["goal"], t["role"], t["owner"], t["current"] or "미배정", t["state"]]
+                for i, t in self.team.tasks.items()
+            ],
+        )
+        table(
+            "자원과 비용",
+            ["단위", "상한", "실측 합계", "미보고 건수", "예약", "가용"],
+            [
+                [
+                    k,
+                    *[
+                        v[f] if v[f] is not None else "미확인"
+                        for f in ("limit", "measured", "missing", "reserved", "available")
+                    ],
+                ]
+                for k, v in self.team.balance().items()
+            ],
+        )
+        table(
+            "판단 변경 기록",
+            ["시각·판", "목표", "판단과 이유", "다음 책임과 행동"],
+            [
+                [book.times[n] + " " + i, ", ".join(g), t, next_]
+                for n, i, g, t, next_ in self.changes
+            ],
+            [{0: book.times[n] + " " + link(i)} for n, i, *_ in self.changes]
+            if self.full
+            else None,
+        )
+        return lines
+
+    def brief(self, book, mode):
+        if mode == "progress":
+            return "\n\n".join(
+                book.times[n]
+                + " · "
+                + i
+                + " · "
+                + ", ".join(goals)
+                + "\n\n"
+                + txt
+                + "\n\n"
+                + action
+                for n, i, goals, txt, action in reversed(self.changes)
+            )
+        lines = [
+            "# 인수인계",
+            "",
+            "기준판 " + book.heads[-1],
+            "",
+            self.brief_text,
+            "",
+            "## 남은 일과 실제 담당",
+            "",
+        ]
+        for item in self.worklist(book):
+            lines.append(
+                "- "
+                + markdown(" · ".join((item["goal"], item["owner"], item["state"], item["next"])))
+            )
+        lines += ["", "## 차단·불명·회수할 결과", ""]
+        lines += ["- " + markdown(x) for x in self.issues(book)]
+        lines += ["", "## 비용과 잔여 한도", ""]
+        lines += ["- " + markdown(k + " " + str(v)) for k, v in self.team.balance().items()]
+        lines += ["", "## 변경 이력", ""]
+        for n, i, goals, txt, action in self.changes:
+            lines.append(
+                "- " + markdown(" · ".join((book.times[n], i, ", ".join(goals), txt, action)))
+            )
+        return "\n".join(lines)

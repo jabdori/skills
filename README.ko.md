@@ -23,7 +23,7 @@ npx skills add jabdori/skills --skill independent-production
 
 ## 근거 기반 연구와 검증
 
-결정할 문제와 사용할 수 있는 자료부터 알려 주세요. 에이전트가 가정을 확인하고 반례를 찾은 뒤, 판단에 필요한 만큼만 검증합니다.
+결정할 문제와 사용할 수 있는 자료부터 알려 주세요. 계획을 요청하면 첫 실험의 결과에 따라 어떤 설계를 채택하고 어떤 일을 생략할지 제시합니다. 원인에 따라 선택이 달라질 때는 더 작은 질문을 먼저 풀고 원래 결정으로 돌아갑니다. 적용까지 맡기면 실제 사용에서 드러난 문제로 해당 가정을 다시 검토합니다.
 
 ```text
 $evidence-research 새 접수 절차를 도입할지 판단해 줘.
@@ -31,7 +31,41 @@ $evidence-research 새 접수 절차를 도입할지 판단해 줘.
 누락된 관측과 자료로 확인할 수 있는 범위를 밝혀 줘. 이번에는 읽기만 해 줘.
 ```
 
+연구와 개발을 함께 계획하려면 다음처럼 요청할 수 있습니다.
+
+```text
+$evidence-research 접수 대기 시간을 줄이는 설계와 실험 계획을 만들어 줘.
+이번에는 계획까지만. 실험 결과가 다르면 무엇을 바꾸고,
+현장에서 다시 문제가 생기면 어떤 판단부터 재검토할지도 알려 줘.
+```
+
 [연구 결정서](skills/evidence-research/assets/decision.md)에 결과를 보기 전 판단 기준을 남기고, [인계 양식](skills/evidence-research/assets/handoff.md)에 미결 조건과 승인 범위를 정리할 수 있습니다. 선택 사항인 [검산 도구](skills/evidence-research/references/checks.md)는 파일의 판과 비교 결과, 검토 기록을 로컬에서 대조합니다. 검산을 통과해도 주장의 진위와 실제 실행 권한은 따로 확인해야 합니다.
+
+### 총괄 운영과 복원
+
+[운영 절차](skills/evidence-research/references/pipeline.md)는 최초 지시를 목표별로 연결하고, 사람이 직접 쓴 서술과 실제 검증 이력을 같은 판에서 읽게 합니다. 작업 전후에 [운영 대조표](skills/evidence-research/references/coverage.md)로 빠진 책임을 확인합니다.
+
+| 판단할 일 | 확인할 자료 |
+|---|---|
+| 누가 맡았고 누가 실제 결과를 검토했는가 | [배정, 검토, 한도와 승인](skills/evidence-research/references/coordination.md) |
+| 연구 결과를 다시 계산하고 새 표본인지 확인할 수 있는가 | [연구별 검산](skills/evidence-research/references/reproduction.md) |
+| 검토판이 실제 사용됐고 다시 복구할 수 있는가 | [적용판·인수·백업과 복원](skills/evidence-research/references/release.md) |
+
+새 연구의 기본은 `start`와 별도 보관한 목표 목록입니다. 구판 장부는 기존 검사를 유지한 채 운영 기준을 연결할 수 있습니다. 선택형 호스트 연결은 사용자가 허용한 로컬 실행에 한정합니다. 스킬 설치나 기록 작성만으로 외부 작업을 실행하지 않습니다.
+
+연구 기간이나 규모에 관계없이 최초 지시·정정·반례·실패·기각·판정·실사용을 연결해 보존합니다. 짧은 변경도 이전 판단에 영향을 줬다면 남깁니다. 쓰기를 허용한 연구에서는 기존 정본을 먼저 확인하고, 없으면 별도 비공개 위치에 [연구 장부](skills/evidence-research/references/operations.md)를 만듭니다. 읽기 전용 검토는 자료를 수정하지 않습니다.
+
+[로컬 장부 도구](skills/evidence-research/scripts/study.py)는 Python 3.9 이상의 표준 라이브러리만 사용합니다. 입력을 추가하면 목표와 다음 행동을 보는 `RESEARCH.md`를 갱신합니다. 이전판과 지문을 대조하고, 미결 목표·열린 반론·판 불일치를 검사하며 백업을 새 위치에 복원할 수 있습니다. 기록과 원자료는 스킬 폴더와 배포물 밖에 보관하세요.
+
+### 한 원본으로 여러 환경 관리
+
+이 저장소의 `skills/evidence-research`만 편집합니다. 우선 [설치 비교 도구](tools/sync_research.py)로 차이를 확인하세요. 아래 경로는 예시입니다. 사용자 설치본은 기본 설정을 따르고, 독립 프로젝트는 목록에서 프로젝트용으로 구별하며 직접 지정할 때만 본문을 읽게 설정합니다.
+
+```sh
+python3 -IB tools/sync_research.py --user "$HOME/.codex/skills/evidence-research" --project "./my-project/.codex/skills/evidence-research"
+```
+
+필요한 대상만 지정해도 됩니다. 비교는 파일을 바꾸지 않습니다. 종료 코드 0은 일치, 1은 변경 예정, 2는 오류입니다. 차이를 검토하고 같은 명령 뒤에 `--apply`와 비교에서 나온 `seal` 값을 붙이면 그 판만 설치합니다. 다시 비교해 일치를 확인합니다. 연구 근거를 동기화하거나 임의의 파일을 정리하지 않습니다. 한 환경에 동명 스킬이 둘 보이면 목록에서 원하는 설치 경로를 직접 고르세요.
 
 ## 독립 제작과 비교
 

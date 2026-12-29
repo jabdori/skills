@@ -1,4 +1,4 @@
 interface:
   display_name: "근거 기반 연구와 검증"
-  short_description: "가정을 반례로 시험하고 원자료에서 실제 사용 결과까지 검증합니다"
-  default_prompt: "$evidence-research 스킬로 목표와 제약을 지키면서 결정에 필요한 실험만 설계하고, 원자료와 실제 결과를 대조해 주세요."
+  short_description: "정본·배정·실험·검토·적용판을 대조하고 실사용 결과로 다음 연구를 정합니다"
+  default_prompt: "$evidence-research 기존 연구 기록에서 목표와 판단 근거를 확인하고, 결과별 후속 연구와 실사용 검증 계획을 세워 주세요."

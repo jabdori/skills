@@ -23,7 +23,7 @@ Preview both with `npx skills add jabdori/skills --list`. To target a particular
 
 ## Evidence Research
 
-Start with the decision you need to make and the sources the agent can use. The skill guides the agent through checking assumptions, looking for counterexamples and deciding how much testing the question warrants. The guide and templates are in Korean.
+Start with the decision and the sources the agent can use. A research plan shows how the first observations would change the design and which work could be dropped. When competing explanations call for different actions, the agent tests a smaller question and brings the result back to the original decision. If you ask for implementation, the agent also checks the change in use and reopens assumptions that fail there. The guide and templates are in Korean.
 
 ```text
 Use $evidence-research to decide whether we should adopt the new intake process.
@@ -32,7 +32,41 @@ flag missing observations and report what the data can actually support.
 Keep this review read-only.
 ```
 
+To plan research and implementation together, try a planning request.
+
+```text
+Use $evidence-research to plan how to shorten the wait at intake.
+Show what we would change for each outcome and which assumption we would
+revisit if the change failed in practice. Stop at the plan.
+```
+
 Use the [decision template](skills/evidence-research/assets/decision.md) to record criteria before seeing results. The [handoff template](skills/evidence-research/assets/handoff.md) tracks unresolved work and current approvals. An [optional Python tool](skills/evidence-research/references/checks.md) checks file versions, paired results and review records locally. A successful check does not establish that a claim is true or authorize an action.
+
+### Coordinate and recover a research project
+
+The [project workflow](skills/evidence-research/references/pipeline.md) connects each original instruction to the decisions it informed. The working document brings together a lead's own narrative, the current goals and the full evidence history. Use the [coverage guide](skills/evidence-research/references/coverage.md) when opening, resuming or handing over the project.
+
+| Question | Procedure |
+|---|---|
+| Who owns the work, who actually responded and what can they do? | [Assignments, review and authority](skills/evidence-research/references/coordination.md) |
+| Can another reviewer reconstruct the counts and identify reused cases? | [Study-specific checks](skills/evidence-research/references/reproduction.md) |
+| Was that exact edition used, and can the team recover it? | [Deployment, acceptance and recovery](skills/evidence-research/references/release.md) |
+
+New studies use `start` and a separately retained goal inventory. Existing histories remain readable and can adopt the project workflow. Host actions require separate permission. Installing the skill or writing a record does not launch a worker.
+
+Preserve the original request, corrections, failed trials, rejected alternatives, decisions and observations in use. Short studies keep the same evidence as longer ones for every step that took place. Use an existing authoritative record or, when writing is allowed, create a [private study directory](skills/evidence-research/references/operations.md). Keep evidence outside the skill and public deliverables.
+
+The [local study tool](skills/evidence-research/scripts/study.py) uses Python 3.9+ and the standard library. It updates a readable `RESEARCH.md` from the history, checks earlier revisions and open requirements, and supports backups and restoration to a new location. Read-only reviews leave the workspace intact.
+
+### Maintain a single source
+
+Edit `skills/evidence-research` in this repository. The [local installer](tools/sync_research.py) compares one or more destinations with that source. Standard user installs keep the default policy. Standalone projects get the same content, a distinct display label and explicit invocation.
+
+```sh
+python3 -IB tools/sync_research.py --user "$HOME/.codex/skills/evidence-research" --project "./my-project/.codex/skills/evidence-research"
+```
+
+Use only the destinations you need. The command reports a match (0), proposed changes (1) or errors (2). Review changes, then repeat with `--apply` followed by the returned `seal` value. Compare again after installation. The tool does not sync study data or remove unrelated files. If two skills share a name, select the intended location in the picker.
 
 ## Independent Production
 
