@@ -16,6 +16,7 @@ import unicodedata
 # Only load the companion from the installed skill, including under python -I.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from research import checksum, local, obj, parse, require, sha, string  # noqa: E402
+from standards import completion_issues
 from workflow import Workflow, CONTROL  # noqa: E402
 
 FORMAT = "evidence-research/1"
@@ -149,6 +150,8 @@ class Study:
             fields += " target result"
         if kind == "decision":
             fields += " state owner next"
+            if self.flow.standard and "conclusion" in event:
+                fields += " conclusion"
         if kind in ("assignment", "pause", "gap"):
             fields += " owner next"
         for optional in ("refs", "files", "at"):
@@ -311,6 +314,16 @@ class Study:
                 distinct -= seen
             require(distinct, eid + ": supply fresh evidence of this observation")
             seen.update(proof)
+            if self.flow.standard and (event["result"] != "skip" or kind in g["needs"]):
+                downstream = {
+                    "run": ["review", "apply", "verify", "use"],
+                    "review": ["apply", "verify", "use"],
+                    "apply": ["verify", "use"],
+                    "verify": ["use"],
+                    "use": [],
+                }
+                for stage in downstream[kind]:
+                    g["latest"].pop(stage, None)
             if kind == "run" and event["result"] != "skip":
                 g["latest"].pop("review", None)
             if kind == "apply" and event["result"] != "skip":
@@ -541,6 +554,14 @@ class Study:
             out.append(" · ".join([self.times[number]] + [show(x) for x in parts]))
             out.append("")
             out.append(show(e["text"]))
+            if "conclusion" in e:
+                c = e["conclusion"]
+                out.append(
+                    "- "
+                    + show(
+                        "연구 판단 · " + c["outcome"] + " · " + str(c["variant"]) + " · " + c["reason"]
+                    )
+                )
             for k in ("origin", "at", "criterion", "target", "result", "state", "owner", "next"):
                 if k in e:
                     out.append("- " + k + " — " + show(e[k]))
@@ -616,10 +637,20 @@ def observed_goal(book, source, raw, closing):
     return dict(source=source, status=status, sha256=digest)
 
 
-def fresh(root, book, source, observed=None):
+def fresh(root, book, source, observed=None, *, abort_before_call=False):
     source = source.absolute()
     entries = parse(local(source.parent.resolve(), source.name).read_bytes().decode())
     require(isinstance(entries, list) and entries, "input must be a non-empty JSON event array")
+    for entry in entries:
+        if (
+            isinstance(entry, dict)
+            and entry.get("kind") == "cancel"
+            and "submission" in entry.get("data", {})
+        ):
+            require(
+                abort_before_call,
+                "only the dispatcher's failed preflight may certify non-invocation",
+            )
     moment = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     batch = dict(
         format=FORMAT,
@@ -638,6 +669,30 @@ def fresh(root, book, source, observed=None):
         book.writing = True
         book.read_batch(payload)
         book.writing = False
+        if book.flow.standard and any(
+            e["kind"]
+            in (
+                "charter",
+                "upgrade",
+                "contract",
+                "launch",
+                "submit",
+                "grant",
+                "consent",
+                "intent",
+                "board",
+                "review",
+                "apply",
+                "use",
+                "budget",
+            )
+            or (e["kind"] == "decision" and e["state"] in ("met", "withdrawn"))
+            for e in entries
+        ):
+            require(
+                observed is not None,
+                "attach the independently retained inventory before committing this step",
+            )
         if observed is not None:
             compare_scope(book, observed)
         private_file(temp / "view", book.render())
@@ -687,6 +742,31 @@ def rebuild(root, book, save_old):
         os.replace(ready, view)
 
 
+def compare_recovery(root, book, path):
+    src = safe_folder(root)
+    dest = safe_folder(path)
+    require(
+        src != dest and src not in dest.parents and dest not in src.parents,
+        "use an independently restored location",
+    )
+    other = load(dest)
+    require(
+        book.heads == other.heads and book.summary() == other.summary(),
+        "different restored decisions",
+    )
+    for p in src.rglob("*"):
+        if p.is_file():
+            f = dest / p.relative_to(src)
+            require(
+                not f.samefile(p) and checksum(f) == checksum(p),
+                "restore must preserve independent files",
+            )
+    require(
+        load(src).heads == book.heads and load(dest).heads == book.heads,
+        "changed during recovery check",
+    )
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     subs = ap.add_subparsers(dest="command", required=True)
@@ -722,6 +802,11 @@ def main():
             c.add_argument("--save-old", type=Path)
         if verb == "check":
             c.add_argument("--history-only", action="store_true")
+            c.add_argument(
+                "--restored",
+                type=Path,
+                help="check the same record and pending work in an independently restored study",
+            )
             c.add_argument("--managed", action="store_true")
             c.add_argument("--observed", type=Path)
             c.add_argument(
@@ -764,6 +849,8 @@ def main():
                         or args.require_active_complete
                         or args.goal
                         or args.since
+                        or args.restored
+                        or args.observed_goal
                     ),
                     "history-only cannot verify completion or updates",
                 )
@@ -818,6 +905,14 @@ def main():
                 require(book.flow.team and not args.history_only, "a managed project is required")
             if args.observed is not None:
                 compare_scope(book, args.observed)
+            if book.flow.session and (
+                args.require_complete
+                or args.require_active_complete
+                or args.observed_goal is not None
+            ):
+                require(
+                    args.observed_goal == book.flow.session, "supply the declared current host goal"
+                )
             if args.observed_goal is not None:
                 require(
                     args.observed is not None and args.expect and not sys.stdin.isatty(),
@@ -843,6 +938,18 @@ def main():
             require(
                 args.observed is not None, "compare the separately kept goal and source inventory"
             )
+        if command == "check" and args.restored:
+            compare_recovery(root, book, args.restored)
+        if command == "check" and (args.require_complete or args.require_active_complete):
+            gaps = completion_issues(book)
+            if book.flow.standard:
+                require(args.expect, "pin the exact head before current acceptance")
+                if not args.restored:
+                    gaps.append("recovery:independent-copy-required")
+            if gaps:
+                summary["acceptance_blocked"] = gaps
+                print(json.dumps(summary, ensure_ascii=False, indent=2))
+                return 1
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         if command == "check":
             if args.require_complete or args.require_active_complete:

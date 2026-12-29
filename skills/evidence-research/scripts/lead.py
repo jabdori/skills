@@ -7,7 +7,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from research import require, label, parse, local, checksum, indexed
-from study import load, encode, expected, private_file
+from study import load, encode, expected, private_file, compare_scope
+from standards import STANDARD, strengthen, promote
 from workflow import check_references
 
 
@@ -19,21 +20,31 @@ def proposal(path):
     home = path.parent.resolve()
     spec = parse(local(home, path.name).read_text(encoding="utf8"))
     require(
-        set(spec) == {"lead", "models", "limits", "goals", "sources", "direction"},
+        set(spec) - {"session"} == {"lead", "models", "limits", "goals", "sources", "direction"},
         "unexpected definition",
     )
     author = label(spec["lead"])
     goals = indexed(spec["goals"], "goals")
     root = next(iter(goals))
     sources = indexed(spec["sources"], "sources")
+    session = spec.get("session")
+    if session is not None:
+        require(
+            session in sources
+            and sources[session]["channel"] in ("original", "followup", "correction")
+            and root in sources[session]["goals"],
+            "select the authorized root goal source",
+        )
     events = []
     observed = dict(
+        **(dict(session=session) if session else {}),
         goals=[],
         sources=[],
         lead=author,
         models=spec["models"],
         limits=spec["limits"],
         contracts={},
+        standard=STANDARD,
     )
     for gid, g in goals.items():
         require(
@@ -72,6 +83,9 @@ def proposal(path):
             row.update(parent=parent, refs=[parent])
         else:
             row.update(scope=list(goals))
+        requested = {k: g[k] for k in ("reviews", "families", "controls")}
+        row["needs"], rule = strengthen(row["needs"], requested, spec["models"])
+        g.update(rule, needs=row["needs"])
         events.append(row)
         observed["goals"].append(
             dict(
@@ -94,7 +108,13 @@ def proposal(path):
             by=author,
             refs=[root],
             files=[file_ref(home, path.name, "기준과 입력 순서")],
-            data=dict(models=spec["models"], limits=spec["limits"], sources=list(sources)),
+            data=dict(
+                models=spec["models"],
+                limits=spec["limits"],
+                sources=list(sources),
+                standard=STANDARD,
+                **(dict(session=session) if session else {}),
+            ),
         )
     )
     for gid, g in goals.items():
@@ -179,6 +199,17 @@ def main():
         p = sub.add_parser(k)
         p.add_argument("definition", type=Path)
         p.add_argument("output", type=Path)
+    u = sub.add_parser("upgrade", help="prepare an additive reassessment of an older managed study")
+    u.add_argument("study", type=Path)
+    u.add_argument("batch", type=Path)
+    u.add_argument("inventory", type=Path)
+    u.add_argument("--expect", required=True)
+    u.add_argument(
+        "--tighten",
+        type=Path,
+        help="optional extra controls, dependencies and minimum reviews by goal",
+    )
+    u.add_argument("--observed", type=Path, required=True)
     p = sub.add_parser("direction")
     p.add_argument("study", type=Path)
     p.add_argument("revision", type=Path)
@@ -196,6 +227,58 @@ def main():
             )
             output = args.output
             data = rows if args.command == "prepare" else obs
+        elif args.command == "upgrade":
+            book = load(args.study)
+            expected(book, args.expect)
+            compare_scope(book, args.observed)
+            require(
+                args.observed.parent.resolve() == args.batch.parent.resolve(),
+                "keep previous inventory beside batch",
+            )
+            require(
+                not os.path.lexists(args.batch)
+                and not os.path.lexists(args.inventory)
+                and args.inventory.resolve() != args.batch.resolve(),
+                "choose two distinct unused outputs",
+            )
+            top = next(iter(book.goals))
+            refs = list(dict.fromkeys([g["last"] for g in book.goals.values()]))
+            key = "Upgrade." + args.expect[:12]
+            data = [
+                dict(
+                    id=key,
+                    kind="upgrade",
+                    goal=top,
+                    by=book.flow.team.lead,
+                    refs=refs,
+                    text="이전 판정과 원자료를 보존하고 강화한 독립 검토 기준으로 다시 확인한다.",
+                    files=[
+                        file_ref(args.observed.parent.resolve(), args.observed.name, "기존 독립 목록")
+                    ],
+                    data=dict(standard=STANDARD, previous=args.expect),
+                )
+            ]
+            extra = {}
+            if args.tighten is not None:
+                require(
+                    args.tighten.parent.resolve() == args.batch.parent.resolve(),
+                    "keep new controls beside batch",
+                )
+                extra = parse(
+                    local(args.tighten.parent.resolve(), args.tighten.name).read_text(
+                        encoding="utf8"
+                    )
+                )
+                data[0]["files"].append(
+                    file_ref(
+                        args.tighten.parent.resolve(),
+                        args.tighten.name,
+                        "additional responsibilities",
+                    )
+                )
+            promote(book, extra)
+            private_file(args.inventory, encode(book.flow.scope(book)))
+            output = args.batch
         else:
             book = load(args.study)
             expected(book, args.expect)

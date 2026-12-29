@@ -77,6 +77,19 @@ class StudyTest(unittest.TestCase):
             return err.getvalue()
         return json.loads(out.getvalue())
 
+    def recorded_end(self,*args):
+        status=self.cli("check",*args,code=1)
+        self.assertEqual(status["acceptance_blocked"],["legacy:unmanaged"])
+        self.assertEqual(status["unresolved"],[])
+        for goal in status["goals"]:
+            if goal["state"]=="withdrawn":
+                self.assertIn("--require-active-complete",args)
+            else:
+                self.assertEqual(goal["state"],"met")
+                self.assertFalse(goal["gaps"])
+                self.assertTrue(set(goal["needs"])<=set(goal["stages"]))
+        return status
+
     def save(self, rows, code=0, head=None):
         self.batch.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf8")
         op = ["init", self.batch] if self.head is None else [
@@ -115,7 +128,7 @@ class StudyTest(unittest.TestCase):
     def test_optional_skip_must_be_visible_but_not_a_failure(self):
         self.save(first() + [stage("sk", "use", result="skip", file="record"),
                              decision("d", "r", "a", "sk")])
-        self.cli("check", "--require-complete")
+        self.recorded_end( "--require-complete")
 
     def test_repair_a_crash_after_batch_commit(self):
         self.save(first())
@@ -129,7 +142,7 @@ class StudyTest(unittest.TestCase):
         self.cli("rebuild-view", "--expect", previous, code=2)
         self.cli("rebuild-view", "--expect", now["head"], "--save-old", self.root / "prior.md")
         self.assertEqual((self.root / "prior.md").read_bytes(), prior_view)
-        self.cli("check", "--expect", now["head"], "--require-complete")
+        self.recorded_end( "--expect", now["head"], "--require-complete")
 
     def test_release_requires_same_candidate_approval_and_actual_use(self):
         rows = first()
@@ -138,7 +151,7 @@ class StudyTest(unittest.TestCase):
         self.save([decision("early", "a", "r")], 2)
         live = [stage("install", "apply"), stage("confirm", "verify"), stage("field", "use")]
         self.save(live + [decision("ok", "a", "r", "install", "confirm", "field")])
-        self.cli("check", "--require-complete")
+        self.recorded_end( "--require-complete")
         self.save([stage("again", "apply", file="record")])
         self.save([decision("old", "a", "r", "again", "confirm", "field")], 2)
 
@@ -191,7 +204,7 @@ class StudyTest(unittest.TestCase):
         self.save([record("resolve2", "resolve", refs=["lost"], file="record"),
                    stage("lookup", "apply", refs=["lost"], file="other"),
                    decision("settle", "r", "a", "lookup", "resolve2")])
-        self.cli("check", "--require-complete")
+        self.recorded_end( "--require-complete")
 
     def test_failures_and_rejection_before_choice(self):
         self.save(first()[:-1]+[stage("bad", "review", refs=["r"], result="fail")])
@@ -200,7 +213,7 @@ class StudyTest(unittest.TestCase):
                    stage("better", "run", target="n", file="other"),
                    stage("peer", "review", target="n", refs=["better"], file="review2"),
                    decision("accept", "better", "peer")])
-        v = self.cli("check", "--require-complete")
+        v = self.recorded_end( "--require-complete")
         self.assertEqual(v["counts"]["review"], 2)
         self.assertIn("bad", (self.book / study.VIEW).read_text(encoding="utf8"))
 
@@ -261,7 +274,7 @@ class StudyTest(unittest.TestCase):
         self.cli("restore", replica, "--expect", self.head, path=backup, code=2)
         self.book = replica
         self.save([decision("done", "r", "a", "wait")])
-        self.cli("check", "--require-complete")
+        self.recorded_end( "--require-complete")
         self.assertEqual(self.cli("check", path=backup)["unresolved"], ["G"])
 
     def test_deleted_tail_and_edited_view(self):
@@ -339,9 +352,9 @@ class StudyTest(unittest.TestCase):
                    decision("DC", "R", gid="C"), record("pl", "plan"),
                    record("v", "candidate", file="other"), stage("r", "run", refs=["DC"]),
                    decision("D", "r", "DC")])
-        before = self.cli("check", "--require-complete")
+        before = self.recorded_end( "--require-complete")
         self.save([record("out", "handoff", "C", refs=["DC"])])
-        after = self.cli("check","--require-complete")
+        after = self.recorded_end("--require-complete")
         self.assertEqual(before["goals"], after["goals"])
         self.assertEqual(before["events"] + 1, after["events"])
         self.save([record("new", "correction", "C", origin="new instruction")])
@@ -382,7 +395,7 @@ class StudyTest(unittest.TestCase):
         v = self.cli("check","--require-complete", code=1)
         self.assertEqual(v["withdrawn"], ["C"])
         self.assertEqual(v["unresolved"], [])
-        self.cli("check","--require-active-complete")
+        self.recorded_end("--require-active-complete")
         self.save([record("reopen","plan","C")],2)
         self.save([record("new","instruction","C",origin="owner",refs=["withdrawn"])])
         self.cli("check","--require-active-complete",code=1)
@@ -428,7 +441,7 @@ class StudyTest(unittest.TestCase):
         self.save([reusing, decision("d", "r2", "a2")], 2)
         reusing["files"].append(dict(path="review2",part="fresh independent review"))
         self.save([reusing, decision("d", "r2", "a2")])
-        self.cli("check", "--require-complete")
+        self.recorded_end( "--require-complete")
 
 
 if __name__ == "__main__":

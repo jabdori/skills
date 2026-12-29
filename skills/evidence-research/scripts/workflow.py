@@ -5,14 +5,23 @@ import re
 from research import require, obj, label, string
 from coord import Coordinator, TYPES, QUIET, keys, artifacts, identity
 
-CONTROL = TYPES + ("charter", "source", "direction", "contract")
+from standards import (
+    STANDARD,
+    PANEL,
+    verify_rule,
+    promote,
+    require_current_review,
+    completion_issues,
+)
+
+CONTROL = TYPES + ("charter", "source", "direction", "contract", "upgrade")
 CHANNELS = ("original", "followup", "correction", "side", "independent", "comment", "insight")
 FIELDS = ("현재 작업", "왜 이 작업인가", "확인한 범위", "다음 결정", "진행 범위")
 INTRO = ("전체 목표와 단계별 완료 조건", "총괄이 매번 확인할 일")
 REASONING = "현장에서 확인할 여섯 가지 판단"
 QUESTIONS = ("처음 찾을 자료", "관계의 의미", "조사 종료 조건", "주장을 지지하는 범위", "판단과 수락의 책임", "개선과 철회")
 MATERIAL = ("instruction", "correction", "withdraw", "candidate", "plan", "pause", "resume")
-EDITORS = ("charter", "source", "direction", "contract")
+EDITORS = ("charter", "source", "direction", "contract", "upgrade")
 
 
 def markdown(value):
@@ -114,6 +123,12 @@ def narrative(text, known, titles, goals=None, writing=False):
 class Workflow:
     def __init__(self):
         self.team = None
+        self.standard = None
+        self.session = None
+        self.inputs = {}
+        self.replayed = set()
+        self.trials = {}
+        self.affected = defaultdict(set)
         self.sources = {}
         self.catalog = []
         self.contracts = {}
@@ -130,6 +145,8 @@ class Workflow:
 
     def scope(self, book):
         return dict(
+            **(dict(standard=self.standard) if self.standard else {}),
+            **(dict(session=self.session) if self.session else {}),
             lead=self.team.lead,
             models=self.team.models,
             limits=self.team.limits,
@@ -182,7 +199,7 @@ class Workflow:
         label(d["approval"])
         require(
             set(keys(d["controls"], "controls"))
-            <= {"experiment", "product", "audit", "screen", "overlap"},
+            <= {"experiment", "product", "audit", "screen", "overlap", "critic", "improvement"},
             "unknown control",
         )
         if d["reviews"]:
@@ -196,6 +213,8 @@ class Workflow:
                 {"apply", "verify", "use"} <= set(book.goals[g]["needs"]),
                 "delivery requires apply, verify and use",
             )
+        if self.standard:
+            verify_rule(book, g, d)
         self.contracts[g] = d
         stack = list(after)
         seen = set()
@@ -211,6 +230,56 @@ class Workflow:
         dep = self.contracts.get(gid, {}).get("after", [])
         return [x for x in dep if book.goals[x]["state"] != "met" or book.paused(x)]
 
+    def propagate(self, book, changed, eid):
+        """A new prerequisite cannot silently validate old work, including indirect dependents."""
+        if not self.standard:
+            return
+        impacted = set(changed)
+        for g in tuple(impacted):
+            impacted.update(book.ancestors(g))
+        queue = list(impacted)
+        while queue:
+            before = queue.pop()
+            for gid, spec in self.contracts.items():
+                if gid in impacted or before not in spec["after"]:
+                    continue
+                for item in book.ancestors(gid):
+                    if item in impacted:
+                        continue
+                    queue.append(item)
+                    impacted.add(item)
+                    self.affected[eid].add(item)
+                    row = book.goals[item]
+                    if row["state"] == "withdrawn" or (
+                        row["plan"] is None
+                        and not row["latest"]
+                        and not row["target"]
+                        and not row["decision"]
+                    ):
+                        continue
+                    for task in self.team.tasks.values():
+                        if task["goal"] == item:
+                            task["stale"] = True
+                    row.update(
+                        state="open",
+                        last=eid,
+                        plan=None,
+                        target=None,
+                        latest={},
+                        next="선행 목표의 새 판단을 대조하고 이에 의존한 단계 재검증",
+                    )
+                    self.dirty.add(item)
+                    self.team.invalidate({item})
+
+    def live_gate(self, book, g):
+        require(
+            not self.team.gaps(g)
+            and not self.team.runtime_blocks(g)
+            and not self.team.missing_host(g),
+            "outstanding assignments, conflicting host state, resources or accounting",
+        )
+        require(not self.dependencies(book, g), "prerequisite incomplete")
+
     def observe(self, book, e):
         if not self.team:
             return
@@ -221,6 +290,22 @@ class Workflow:
             for ref in e.get("refs", []):
                 self.bind(ref, i)
             return
+        if self.standard:
+            self.propagate(book, {g}, i)
+            if k in ("plan", "candidate", "run", "decision"):
+                for dep in self.contracts.get(g, {}).get("after", []):
+                    current = book.goals[dep]["decision"]
+                    if current:
+                        self.bind(current, i)
+            if k in ("plan", "candidate", "withdraw", "correction", "instruction"):
+                for t in self.team.tasks.values():
+                    if t["goal"] == g and t["target"] is not None:
+                        t["stale"] = True
+            if k in ("run", "review", "verify", "apply", "use"):
+                self.team.invalidate({g})
+            for parent in book.ancestors(g):
+                if parent != g:
+                    book.goals[parent]["target"] = None
         if k in MATERIAL or k in ("run", "review", "objection", "gap"):
             self.team.invalidate([gid for gid in book.goals if g in book.ancestors(gid)])
         for q in book.ancestors(g):
@@ -257,6 +342,8 @@ class Workflow:
         require(e["goal"] in d["goals"], "unmapped source goal")
         for ref in keys(d["supersedes"], "superseded sources"):
             require(ref in self.sources and ref in e.get("refs", []), "unknown superseded input")
+        if self.session in d["supersedes"]:
+            self.session = e["id"]
         self.sources[e["id"]] = dict(d, files=[f["sha256"] for f in e["files"]])
         self.dirty.update(d["goals"])
 
@@ -265,7 +352,18 @@ class Workflow:
         d = e["data"]
         require(isinstance(d, dict), "operational data object required")
         if k == "charter":
-            obj(d, "sources models limits", "charter")
+            self.standard = d.get("standard")
+            if self.standard is not None or book.writing:
+                require(self.standard == STANDARD, "use lead prepare for new studies")
+            obj(
+                d,
+                "sources models limits"
+                + (" standard" if self.standard else "")
+                + (" session" if self.standard and "session" in d else ""),
+                "charter",
+            )
+            if "session" in d:
+                self.session = label(d["session"])
             require(
                 self.team is None and g == next(iter(book.goals)) and artifacts(e),
                 "pin the original instructions once on the top goal",
@@ -273,6 +371,7 @@ class Workflow:
             self.catalog = keys(d["sources"], "ordered initial source IDs")
             require(self.catalog, "declare initial source inventory")
             self.team = Coordinator(d, e["by"])
+            self.team.standard = self.standard
             self.dirty.update(book.goals)
             for row in book.goals.values():
                 if row["state"] == "met":
@@ -297,7 +396,42 @@ class Workflow:
             require(self.team, "declare the charter first")
             if k in EDITORS:
                 self.owner(e)
-            if k == "contract":
+            if book.writing and not self.standard:
+                require(
+                    k in ("upgrade", *QUIET), "upgrade the legacy agreement before new activity"
+                )
+            if k == "upgrade":
+                from study import encode
+
+                obj(d, "standard previous", "upgrade")
+                require(
+                    not self.standard
+                    and d["standard"] == STANDARD
+                    and d["previous"] == book.heads[-1]
+                    and not any(n == number for n, _ in book.history)
+                    and g == next(iter(book.goals)),
+                    "upgrade one new revision on the original head",
+                )
+                require(
+                    {v["last"] for v in book.goals.values()} <= set(e["refs"]),
+                    "link prior obligations",
+                )
+                pin = book.attachments[e["files"][0]["sha256"]]
+                from research import parse
+
+                require(
+                    encode(parse(pin.read_text(encoding="utf8"))) == encode(self.scope(book)),
+                    "wrong previous inventory",
+                )
+                require(len(e["files"]) in (1, 2), "unexpected upgrade source")
+                extra = (
+                    {}
+                    if len(e["files"]) == 1
+                    else parse(book.attachments[e["files"][1]["sha256"]].read_text(encoding="utf8"))
+                )
+                promote(book, extra)
+                self.reopen(book, set(book.goals), i, True)
+            elif k == "contract":
                 self.register(book, e, d)
             elif k == "source":
                 require(all(x in book.goals for x in d.get("goals", [])), "source target missing")
@@ -314,7 +448,10 @@ class Workflow:
                         if r.get("goal") in affected
                         and r["kind"] in ("instruction", "correction", "resume")
                     )
-                self.reopen(book, affected, i, reset=revoke)
+                self.reopen(
+                    book, affected, i, reset=revoke or bool(self.standard and self.revision)
+                )
+                self.propagate(book, affected, i)
             elif k == "direction":
                 self.edit(book, e, d, number)
             else:
@@ -322,6 +459,15 @@ class Workflow:
                     require(not self.stopped(book, g), "paused or withdrawn scope")
                 if k in ("launch", "intent", "submit"):
                     if k == "intent":
+                        if self.standard:
+                            self.live_gate(book, g)
+                            require(
+                                not any(
+                                    book.goals[n]["state"] not in ("met", "withdrawn")
+                                    for n in book.goals[g]["children"]
+                                ),
+                                "open child work",
+                            )
                         self.review_gate(book, e, g, self.contracts[g])
                         require(
                             not self.team.gaps(g), "unsettled prerequisites before external action"
@@ -331,6 +477,35 @@ class Workflow:
                         "contract or prerequisite needed",
                     )
                 self.team.apply(book, e, d, book.times[number])
+                if self.standard:
+                    if k == "collect" and d["disposition"] == "accepted":
+                        task = self.team.tasks[self.team.attempts[d["attempt"]]["task"]]
+                        if task["role"] in PANEL:
+                            self.team.invalidate({g})
+                            for phase in ("review", "verify", "use", "apply"):
+                                book.goals[g]["latest"].pop(phase, None)
+                    if k == "board":
+                        self.team.invalidate({g})
+                        for phase in ("review", "verify", "use", "apply"):
+                            book.goals[g]["latest"].pop(phase, None)
+                    if k == "signal" and self.team.reports.get(i, {}).get("status") == "conflict":
+                        self.reopen(book, {g}, i, True)
+                        self.propagate(book, {g}, i)
+                    if k in ("task", "board", "intent"):
+                        self.propagate(book, {g}, i)
+                    if k in (
+                        "budget",
+                        "grant",
+                        "revoke",
+                        "consent",
+                        "submit",
+                        "receipt",
+                        "charge",
+                        "reconcile",
+                        "launch",
+                    ):
+                        for event in e.get("refs", []):
+                            self.bind(event, i)
                 if (k == "task" or k == "board" or k == "intent") and book.goals[g][
                     "state"
                 ] == "met":
@@ -350,6 +525,10 @@ class Workflow:
             affected.update(book.ancestors(gid))
             if reset:
                 book.goals[gid].update(target=None, plan=None)
+                if self.standard:
+                    for t in self.team.tasks.values():
+                        if t["goal"] == gid:
+                            t["stale"] = True
         self.dirty.update(affected)
         self.team.invalidate(affected)
         for gid in affected:
@@ -394,6 +573,15 @@ class Workflow:
             any(s["channel"] == "original" for s in self.sources.values()),
             "original request not recorded",
         )
+        if self.session is not None:
+            sel = self.sources.get(self.session)
+            require(
+                sel
+                and sel["channel"] in ("original", "followup", "correction")
+                and next(iter(book.goals)) in sel["goals"]
+                and len(sel["files"]) == 1,
+                "the current session must reference the full root objective",
+            )
         require(set(book.goals) == set(self.contracts), "goal contract missing")
         covered = set(x for src in self.sources.values() for x in src["goals"])
         require(book.initial_goals <= covered, "not all original goals mapped to input")
@@ -426,8 +614,91 @@ class Workflow:
             return
         k, g = e["kind"], e["goal"]
         goal = book.goals[g]
+        if book.writing and not self.standard:
+            require(
+                k in ("pause", "withdraw", "note", "gap", "objection", "handoff"),
+                "legacy work needs reassessment",
+            )
         if k == "assignment":
             raise ValueError("use a tracked task in a managed project")
+        if self.standard:
+            if k in ("resume", "withdraw") or (k == "instruction" and goal["withdrawal"]):
+                require(
+                    identity(e["by"]) == identity(self.contracts[g]["approval"]) and artifacts(e),
+                    "named current authority required for a change of scope or resumption",
+                )
+            if k in ("plan", "candidate"):
+                require(g in self.contracts, "register obligations before choosing a plan")
+                require(not self.dependencies(book, g), "prerequisite not ready")
+                if k == "candidate":
+                    require(
+                        goal["plan"] and goal["plan"] in e.get("refs", []),
+                        "candidate must cite its active plan",
+                    )
+                    require(
+                        e.get("files") and e["files"][0]["sha256"] in artifacts(e),
+                        "first file must identify a non-empty subject",
+                    )
+                else:
+                    require(
+                        all(
+                            book.goals[dep]["decision"] in e.get("refs", [])
+                            for dep in self.contracts.get(g, {}).get("after", [])
+                        ),
+                        "name current prerequisite decisions",
+                    )
+            if k in ("run", "verify", "review", "apply", "use"):
+                require(e["target"] in e.get("refs", []), "link the examined candidate")
+                if e["result"] == "pass":
+                    require(
+                        k not in ("apply", "use") or "product" in self.contracts[g]["controls"],
+                        "record implementation under a product goal",
+                    )
+                    require(not self.dependencies(book, g), "prerequisite incomplete")
+                    current = goal["latest"]
+                    requires = []
+                    if k == "review":
+                        require_current_review(book, e)
+                        if "run" in goal["needs"]:
+                            requires.append("run")
+                    if k in ("apply", "use") or (
+                        k == "verify" and "product" in self.contracts[g]["controls"]
+                    ):
+                        self.live_gate(book, g)
+                        requires.append("review")
+                    if k == "verify" and "apply" in goal["needs"]:
+                        requires.append("apply")
+                    if k == "use":
+                        requires.extend(["apply", "verify"])
+                    if k == "verify" and "run" in goal["needs"]:
+                        requires.append("run")
+                    for stage in requires:
+                        prev = current.get(stage)
+                        require(
+                            prev and prev in e["refs"] and book.events[prev]["result"] == "pass",
+                            "missing earlier passing " + stage,
+                        )
+            if k == "decision" and e["state"] == "met":
+                self.live_gate(book, g)
+                verify_rule(book, g, self.contracts[g])
+                if "experiment" in self.contracts[g]["controls"]:
+                    from standards import adoption
+
+                    adoption(book, e)
+                else:
+                    require("conclusion" not in e, "no comparison on this goal")
+                require(
+                    goal["target"]
+                    and identity(e["by"]) != identity(book.events[goal["target"]]["by"]),
+                    "author may not give final acceptance",
+                )
+                require(
+                    all(
+                        book.goals[dep]["decision"] in e.get("refs", [])
+                        for dep in self.contracts[g]["after"]
+                    ),
+                    "name prerequisite decisions",
+                )
         if k in ("apply", "use", "decision", "run", "verify", "review"):
             if k == "review" and e["result"] == "pass":
                 require(
@@ -442,7 +713,10 @@ class Workflow:
                 if e["state"] == "met":
                     require(not self.dependencies(book, g), "prerequisite incomplete")
                     self.review_gate(book, e, g, rule)
-            if k in ("apply", "use") and e["result"] == "pass":
+            if (
+                k in ("apply", "use")
+                or (self.standard and k == "verify" and "product" in rule["controls"])
+            ) and e["result"] == "pass":
                 require(not self.dependencies(book, g) and not goal["gaps"], "open conditions")
                 if "review" in goal["needs"]:
                     r = goal["latest"].get("review")
@@ -451,11 +725,31 @@ class Workflow:
                         "check the reviewed edition before adoption",
                     )
                 self.review_gate(book, e, g, rule)
-            if k != "decision" and e["result"] == "pass":
-                if k == "run" and "experiment" in rule["controls"]:
-                    from experiment import evidence
+            if (
+                k == "run"
+                and "experiment" in rule["controls"]
+                and (self.standard or e["result"] == "pass")
+            ):
+                from experiment import evidence, VERSION
 
+                if self.standard and e["result"] != "pass":
+                    from research import parse
+
+                    try:
+                        meta = parse(
+                            book.attachments[e["files"][0]["sha256"]].read_text(encoding="utf8")
+                        )
+                    except (ValueError, KeyError, IndexError):
+                        meta = None
+                    if isinstance(meta, dict) and meta.get("format") == VERSION:
+                        evidence(book, e)
+                    else:
+                        self.team.trial_usage[e["id"]] = {
+                            k: (None, 1) for k in self.team.limits or {"calls": None}
+                        }
+                else:
                     evidence(book, e)
+            if k != "decision" and e["result"] == "pass":
                 if k in ("apply", "use", "verify") and "product" in rule["controls"]:
                     from product import evidence
 
@@ -473,6 +767,8 @@ class Workflow:
 
     def review_gate(self, book, e, g, rule):
         controls = rule["controls"]
+        if self.standard:
+            verify_rule(book, e["goal"], rule)
         if not rule["reviews"] and not {"audit", "screen"}.intersection(controls):
             return
         v = book.goals[g]["target"]
@@ -499,6 +795,27 @@ class Workflow:
                 rid and identity(book.events[rid]["by"]) in b["actors"],
                 "review must correspond to the collected panel",
             )
+        if self.standard:
+            from standards import accepted_reports
+
+            require(
+                accepted_reports(book, g) == set(book.events[key]["data"]["reports"]),
+                "new review received; adjudicate the complete set",
+            )
+            require(
+                key in book.events[rid].get("refs", [])
+                and identity(book.events[rid]["by"]) in b["signers"],
+                "current reviewer must cite the independent panel",
+            )
+            if "critic" in controls:
+                require(b["roles"].get("critic", 0), "separate counterargument required")
+            require(
+                all(
+                    self.team.tasks[t]["receipt"] in book.events[key]["refs"]
+                    for t in book.events[key]["data"]["reports"]
+                ),
+                "stale panel receipt",
+            )
         if "audit" in controls:
             require(b["roles"].get("auditor", 0), "separate audit required")
         if "screen" in controls:
@@ -524,7 +841,15 @@ class Workflow:
                         )
                     except ValueError:
                         missing.append("panel:" + goal)
-        return missing + self.team.gaps()
+        if self.standard:
+            for goal, row in book.goals.items():
+                missing.extend("unresolved:" + goal + ":" + v for v in sorted(row["gaps"]))
+                if row["state"] != "withdrawn" and (
+                    not row.get("latest", {}).get("review")
+                    or book.events[row["latest"]["review"]].get("result") != "pass"
+                ):
+                    missing.append("review-required:" + goal)
+        return sorted(set(missing + self.team.gaps() + completion_issues(book)))
 
     def worklist(self, book):
         todo = []
@@ -540,6 +865,15 @@ class Workflow:
                 key for key in g["children"] if book.goals[key]["state"] not in ("met", "withdrawn")
             ]
             action = g["next"]
+            if (
+                self.standard
+                and g["state"] not in ("met", "withdrawn")
+                and not self.stopped(book, goal)
+            ):
+                if not g["plan"]:
+                    action = "계획과 필수 검토 역할 확인 · " + action
+                elif g["target"] and "review" not in g["latest"]:
+                    action = "현행 판 독립 검토·지적 판정 필요 · " + action
             if g["withdrawal"] and g["state"] == "withdrawn":
                 continue
             if self.stopped(book, goal):
@@ -565,10 +899,32 @@ class Workflow:
                     next=action,
                     dependencies=missing + incomplete,
                     tasks=current,
-                    issues=self.team.gaps(goal),
+                    issues=self.team.gaps(goal)
+                    + (
+                        ["unresolved:" + goal + ":" + v for v in sorted(g["gaps"])]
+                        if self.standard
+                        else []
+                    ),
                 )
             )
-        global_items = self.team.gaps()
+        if not self.standard:
+            for row in todo:
+                row["issues"].append("legacy:review-required")
+            for key in book.goals:
+                if key not in {r["goal"] for r in todo} and book.goals[key]["state"] != "withdrawn":
+                    todo.append(
+                        dict(
+                            goal=key,
+                            owner=self.team.lead,
+                            state="reconcile",
+                            priority=0,
+                            dependencies=[],
+                            tasks=[],
+                            issues=["legacy:review-required"],
+                            next="구판의 근거를 보존하고 독립 검토 조건으로 새 판 열기",
+                        )
+                    )
+        global_items = self.issues(book) if not self.standard else self.team.gaps()
         missing = sorted(set(global_items) - {item for row in todo for item in row["issues"]})
         if missing:
             todo.append(
@@ -606,12 +962,51 @@ class Workflow:
         related = walk(self.relations)
         affected = {book.events[k].get("goal", k) for k in related}
         affected.update(self.sources.get(token, {}).get("goals", []))
+        for event in [token, *related]:
+            affected.update(self.affected.get(event, ()))
         return dict(
             event=token, upstream=walk(back), downstream=related, affected_goals=sorted(affected)
         )
 
+    def outstanding(self, book):
+        from standards import panel_topics, latest_panel, accepted_reports
+
+        requirements = {}
+        for gid, rule in self.contracts.items():
+            row = book.goals[gid]
+            if row["state"] == "withdrawn":
+                continue
+            roles = {"reviewer": rule["reviews"]}
+            for kind, role in (("audit", "auditor"), ("critic", "critic"), ("screen", "screen")):
+                if kind in rule["controls"]:
+                    roles[role] = 1
+            key, verified = latest_panel(book, gid)
+            if key and (
+                verified["run"] != row["latest"].get("run")
+                or set(book.events[key]["data"]["reports"]) != accepted_reports(book, gid)
+            ):
+                key = None
+            requirements[gid] = dict(
+                approval=rule["approval"],
+                roles=roles,
+                checks={r: sorted(panel_topics(rule, r)) for r in roles},
+                minimum_families=rule["families"],
+                panel=key,
+                open_stages=[
+                    k
+                    for k in row["needs"]
+                    if k not in row["latest"] or book.events[row["latest"][k]]["result"] != "pass"
+                ],
+            )
+        return requirements
+
     def status(self, book):
         return dict(
+            **(
+                dict(standard=self.standard, requirements=self.outstanding(book))
+                if self.standard
+                else {}
+            ),
             manuscript=self.revision,
             source_count=len(self.sources),
             checks=self.issues(book),
@@ -725,6 +1120,22 @@ class Workflow:
             ],
             [goal_links(g) for g in book.summary()["goals"]] if self.full else None,
         )
+        if self.standard:
+            table(
+                "독립 검토와 남은 단계",
+                ["목표", "판정 권한", "역할별 최소 인원", "필수 관측 계열", "현재 판정", "미검증 단계"],
+                [
+                    [
+                        g,
+                        rule["approval"],
+                        ", ".join(k + " " + str(v) for k, v in rule["roles"].items()),
+                        rule["minimum_families"],
+                        rule["panel"] or "대기",
+                        ", ".join(rule["open_stages"]) or "없음",
+                    ]
+                    for g, rule in self.outstanding(book).items()
+                ],
+            )
         table(
             "지시·정정·검토 의견과 실제 영향",
             ["ID", "종류", "출처", "목표", "변경 또는 유지 이유"],
@@ -803,10 +1214,37 @@ class Workflow:
                 "- "
                 + markdown(" · ".join((item["goal"], item["owner"], item["state"], item["next"])))
             )
+        if self.standard and not lines[-1]:
+            lines.append("- 남은 일 없음")
         lines += ["", "## 차단·불명·회수할 결과", ""]
         lines += ["- " + markdown(x) for x in self.issues(book)]
+        if self.standard:
+            for gid, rule in self.outstanding(book).items():
+                if rule["open_stages"]:
+                    lines.append(
+                        "- "
+                        + markdown(
+                            gid
+                            + " · "
+                            + ", ".join(rule["open_stages"])
+                            + " · "
+                            + ", ".join(role + " " + str(n) for role, n in rule["roles"].items())
+                        )
+                    )
+            for item in self.worklist(book):
+                if item["issues"]:
+                    lines.append("- " + markdown(item["goal"] + " · " + ", ".join(item["issues"])))
+            for gid, row in book.goals.items():
+                if row["gaps"]:
+                    lines.append("- " + markdown(gid + " · " + ", ".join(sorted(row["gaps"]))))
+            if not lines[-1]:
+                lines.append("- 확인된 차단·불명·회수할 결과 없음")
         lines += ["", "## 비용과 잔여 한도", ""]
-        lines += ["- " + markdown(k + " " + str(v)) for k, v in self.team.balance().items()]
+        for unit, row in self.team.balance().items():
+            display = ", ".join(
+                key + " " + ("미확인" if v is None else str(v)) for key, v in row.items()
+            )
+            lines.append("- " + markdown(unit + " · " + display))
         lines += ["", "## 변경 이력", ""]
         for n, i, goals, txt, action in self.changes:
             lines.append(

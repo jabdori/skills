@@ -59,7 +59,13 @@ def run(history, sample):
         code = fingerprint(r, path)
         status = "repeat" if code in first else "seen" if code in prior else "different"
         cells.append(
-            dict(id=ident, input=code, status=status, prior=prior.get(code, []), repeat=first.get(code))
+            dict(
+                id=ident,
+                input=code,
+                status=status,
+                prior=prior.get(code, []),
+                repeat=first.get(code),
+            )
         )
         first.setdefault(code, ident)
     src = lambda a: dict(path=a[0], sha256=sha(a[1]))
@@ -82,7 +88,10 @@ def evidence(book, e):
         p = book.attachments[f["sha256"]]
         if p.stat().st_size > 0:
             with p.open("rb") as stream:
-                if stream.read(1) != b"{":
+                char = stream.read(1)
+                while char in (b" ", b"\t", b"\r", b"\n"):
+                    char = stream.read(1)
+                if char != b"{":
                     continue
             try:
                 value = parse(p.read_text(encoding="utf-8"))
@@ -98,16 +107,52 @@ def evidence(book, e):
         require(r["sha256"] in files, "preserve the comparison inputs")
         return r["path"], book.attachments[r["sha256"]].read_bytes()
 
+    if book.flow.standard:
+        scope = {e["goal"]}
+        while True:
+            affected = scope | {parent for g in scope for parent in book.flow.contracts[g]["after"]}
+            if affected == scope:
+                break
+            scope = affected
+        applicable = [t for t in book.flow.trials.values() if t["goal"] in scope]
+        known = {t["cases"]: t["field"] for t in applicable}
+        sample_path = saved["sample"]["path"]
+        require(
+            sample_path != "id"
+            and all(t["sample"] is None or t["sample"] == sample_path for t in applicable),
+            "compare the fixed input field, not an example name",
+        )
+        require(all(r["path"] != "id" for r in saved["history"]), "case IDs are not inputs")
+        for key, items in book.flow.inputs.items():
+            if key in scope:
+                known.update(items)
+        history = {r["sha256"]: r["path"] for r in saved["history"]}
+        require(
+            len(history) == len(saved["history"])
+            and all(
+                h in history and (field is None or history[h] == field)
+                for h, field in known.items()
+            ),
+            "carry the prior inputs, selected fields and relevant experiment corpora forward",
+        )
+        require(saved["sample"]["sha256"] not in history, "a repeated corpus is not new")
+        book.flow.inputs.setdefault(e["goal"], {}).update(history)
+        book.flow.inputs[e["goal"]][saved["sample"]["sha256"]] = saved["sample"]["path"]
     audit = run([fetch(item) for item in saved["history"]], fetch(saved["sample"]))
     require(audit == saved, "input overlap differs from receipt")
     receipt = parse(book.attachments[e["files"][0]["sha256"]].read_bytes().decode())
     obs = parse(book.attachments[receipt["observation"]].read_bytes().decode())
     fresh = [v for v in obs["cases"] if v["kind"] == "fresh"]
     eligible = {v["id"]: v["input"] for v in audit["cells"] if v["status"] == "different"}
+    if book.flow.standard:
+        require(
+            set(eligible) == {label(v["id"]) for v in fresh}, "do not omit unexamined new cases"
+        )
     require(
         fresh
         and all(
-            v.get("input_sha256") and v["input_sha256"] == eligible.get(label(v["id"])) for v in fresh
+            v.get("input_sha256") and v["input_sha256"] == eligible.get(label(v["id"]))
+            for v in fresh
         ),
         "a claimed new input was changed, missing or already seen",
     )

@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from research import require, obj, indexed, string, label, integer, parse, local, sha
+from research import require, obj, indexed, string, label, integer, parse, local, sha, checksum
 
 VERSION = "comparison/1"
 
@@ -34,7 +34,17 @@ def read_rows(raw):
 
 
 def inputs(plan, get):
-    obj(plan, "decision criterion stop cases variants repeats checker sources cost_unit", "comparison")
+    obj(
+        plan,
+        "decision criterion stop cases variants repeats checker sources cost_unit"
+        + (" input_field" if "input_field" in plan else "")
+        + (" sample_field" if "sample_field" in plan else ""),
+        "comparison",
+    )
+    if "input_field" in plan:
+        label(plan["input_field"])
+    if "sample_field" in plan:
+        label(plan["sample_field"])
     for k in ("decision", "criterion", "stop", "cost_unit"):
         string(plan[k], k)
     integer(plan["repeats"])
@@ -70,16 +80,21 @@ def validate(plan, cases, variants, files, rows, seal):
         obj(r, "id seal case variant repeat parent status input subject cost payload", "attempt")
         require(r["seal"] == seal, "attempt was collected under a different plan")
         i, v, c = label(r["id"]), label(r["variant"]), label(r["case"])
-        require(i not in seen and v in variants and c in cases, "duplicate ID or unknown case/variant")
+        require(
+            i not in seen and v in variants and c in cases, "duplicate ID or unknown case/variant"
+        )
         require(r["status"] in ("ok", "error", "unknown", "skip"), "invalid attempt status")
         key = (c, v, integer(r["repeat"]))
         require(key[2] <= plan["repeats"], "unplanned repeat")
         group = data.setdefault(key, [])
         parent = label(r["parent"]) if r["parent"] is not None else None
-        require(parent == (label(group[-1]["id"]) if group else None), "unlinked or duplicate attempt")
+        require(
+            parent == (label(group[-1]["id"]) if group else None), "unlinked or duplicate attempt"
+        )
         if group:
             require(
-                group[-1]["status"] not in ("ok", "unknown"), "no replay of completed or unknown action"
+                group[-1]["status"] not in ("ok", "unknown"),
+                "no replay of completed or unknown action",
             )
         for attr, fn in (("input", plan["cases"]), ("subject", variants[v]["path"])):
             require(
@@ -206,7 +221,7 @@ def run(lock, seal, records, checker, timeout):
     raw_rows = get(records.name)
     rows = read_rows(raw_rows)
     validate(plan, cases, variants, files, rows, seal)
-    # Evaluation is the only command that invokes a separately approved local program.
+    # Evaluation and post-hoc grading both run an explicitly selected local program.
     request = dict(cases=cases, variants=variants, records=rows)
     proc = subprocess.run(
         [sys.executable, "-IB", str(checker.resolve())],
@@ -240,7 +255,9 @@ def evidence(book, e):
     fixed = {f["sha256"] for f in book.events[goal["plan"]].get("files", [])}
     given = {f["sha256"] for f in e["files"]}
     target = {f["sha256"] for f in book.events[e["target"]]["files"]}
-    require(receipt["lock"] in fixed and receipt["records"] in given, "plan or raw records not bound")
+    require(
+        receipt["lock"] in fixed and receipt["records"] in given, "plan or raw records not bound"
+    )
     require(
         receipt["records"] not in book.used_proofs.get((e["goal"], "run"), set()),
         "do not reuse a previous attempt as a new run",
@@ -248,7 +265,9 @@ def evidence(book, e):
     lock = parse(blob(receipt["lock"]).decode())
     obj(lock, "version plan sha256 files", "comparison lock")
     require(
-        lock["version"] == VERSION and lock["sha256"] in fixed and set(lock["files"].values()) <= fixed,
+        lock["version"] == VERSION
+        and lock["sha256"] in fixed
+        and set(lock["files"].values()) <= fixed,
         "include all locked inputs with the plan",
     )
     get = lambda path: blob(lock["files"][path])
@@ -259,10 +278,117 @@ def evidence(book, e):
         "comparison subjects not on candidate",
     )
     rows = read_rows(blob(receipt["records"]))
+    if book.flow.standard:
+        require(
+            len(variants) >= 2 and len({files[x["path"]] for x in variants.values()}) >= 2,
+            "compare distinct subjects with a baseline",
+        )
+        attempt_keys = {(receipt["lock"], label(r["id"])) for r in rows}
+        require(
+            not attempt_keys.intersection(book.flow.replayed),
+            "an earlier attempt cannot be counted as a new run",
+        )
+        book.flow.replayed.update(attempt_keys)
+        require(receipt["records"] not in book.flow.team.debits, "trial already charged")
+        book.flow.team.debits[receipt["records"]] = e["id"]
+        unit = label(plan["cost_unit"])
+        known = [q["cost"] for q in rows if q["cost"] is not None]
+        book.flow.team.trial_usage[e["id"]] = {
+            unit: (sum(known) if known else None, len(rows) - len(known))
+        }
+        book.flow.trials[e["id"]] = dict(
+            cases=files[plan["cases"]],
+            field=plan.get("input_field"),
+            sample=plan.get("sample_field", plan.get("input_field")),
+            subjects=[files[v["path"]] for v in variants.values()],
+            choices={key: files[v["path"]] for key, v in variants.items()},
+            goal=e["goal"],
+        )
     report = evaluate(plan, cases, variants, files, rows, receipt["grades"], receipt["lock"])
     require(
-        encode(receipt["report"]) == encode(report) and not report["unresolved"],
+        encode(receipt["report"]) == encode(report)
+        and (not report["unresolved"] or e["result"] != "pass"),
         "counts or raw observations differ, or planned case unresolved",
+    )
+
+
+def regrade(previous, prior_pin, original, lock, seal, records, checker, timeout):
+    """Reuse the original responses. The caller must separately approve and isolate the grader."""
+    raw = local(previous.parent.resolve(), previous.name).read_bytes()
+    require(sha(raw) == prior_pin, "wrong original receipt")
+    first = parse(raw.decode())
+    require(
+        first["format"] == VERSION and first["records"] == checksum(records), "keep original rows"
+    )
+    old_pin = first["lock"]
+    old_raw = local(original.parent.resolve(), original.name).read_bytes()
+    require(sha(old_raw) == old_pin and seal != old_pin, "retain both lock editions")
+    new_raw = local(lock.parent.resolve(), lock.name).read_bytes()
+    require(sha(new_raw) == seal, "wrong corrected lock")
+
+    def resolve(path, b):
+        meta = parse(b.decode())
+        get = lambda n: local(path.parent.resolve(), n).read_bytes()
+        require(freeze(local(path.parent.resolve(), meta["plan"])) == b, "changed grading inputs")
+        plan = parse(get(meta["plan"]).decode())
+        cases, variants, files = inputs(plan, get)
+        return plan, cases, variants, files
+
+    a, ac, av, af = resolve(original, old_raw)
+    b, bc, bv, bf = resolve(lock, new_raw)
+    require(
+        [
+            a.get(k)
+            for k in ("cases", "variants", "repeats", "input_field", "sample_field", "cost_unit")
+        ]
+        == [
+            b.get(k)
+            for k in ("cases", "variants", "repeats", "input_field", "sample_field", "cost_unit")
+        ]
+        and all(af[k] == bf[k] for k in [a["cases"]] + [v["path"] for v in av.values()]),
+        "regrading cannot change the cases or subjects",
+    )
+    raw_rows = local(records.parent.resolve(), records.name).read_bytes()
+    require(
+        sha(raw_rows) == first["records"]
+        and not checker.is_symlink()
+        and checker.resolve() == local(lock.parent.resolve(), b["checker"]).resolve(),
+        "changed rows or unapproved grading code",
+    )
+    rows = read_rows(raw_rows)
+    before = evaluate(a, ac, av, af, rows, first["grades"], old_pin)
+    require(encode(before) == encode(first["report"]), "invalid prior scores")
+    req = encode(dict(cases=bc, variants=bv, records=rows))
+    res = subprocess.run(
+        [sys.executable, "-IB", str(checker.resolve())],
+        input=req,
+        cwd=lock.parent.resolve(),
+        capture_output=True,
+        timeout=timeout,
+        env={k: os.getenv(k) for k in ("PATH", "SystemRoot", "LANG") if os.getenv(k)},
+    )
+    require(
+        res.returncode == 0
+        and checksum(records) == first["records"]
+        and checksum(previous) == prior_pin
+        and checksum(original) == old_pin
+        and checksum(lock) == seal,
+        "reassessment changed a source",
+    )
+    resolve(original, old_raw)
+    resolve(lock, new_raw)
+    grades = parse(res.stdout.decode())
+    after = evaluate(b, bc, bv, bf, rows, grades, old_pin)
+    return dict(
+        format="posthoc/1",
+        prior=prior_pin,
+        original=old_pin,
+        corrected=seal,
+        records=first["records"],
+        additional_attempts=0,
+        grades=grades,
+        before=before,
+        after=after,
     )
 
 
@@ -272,23 +398,43 @@ def main():
     a = commands.add_parser("freeze")
     a.add_argument("plan", type=Path)
     a.add_argument("lock", type=Path)
-    b = commands.add_parser("evaluate")
-    b.add_argument("lock", type=Path)
-    b.add_argument("records", type=Path)
-    b.add_argument("--seal", required=True)
-    b.add_argument("--checker", type=Path, required=True)
-    b.add_argument("--timeout", type=int, default=60)
+    for name in ("evaluate", "regrade"):
+        b = commands.add_parser(name)
+        b.add_argument("lock", type=Path)
+        b.add_argument("records", type=Path)
+        b.add_argument("--seal", required=True)
+        b.add_argument("--checker", type=Path, required=True)
+        b.add_argument("--timeout", type=int, default=60)
+        if name == "regrade":
+            b.add_argument("--prior-result", required=True, type=Path)
+            b.add_argument("--prior-seal", required=True)
+            b.add_argument("--original-lock", required=True, type=Path)
     os.umask(0o077)
     par = cli.parse_args()
     try:
         if par.op == "freeze":
-            require(par.plan.parent.resolve() == par.lock.parent.resolve(), "place lock next to plan")
+            require(
+                par.plan.parent.resolve() == par.lock.parent.resolve(), "place lock next to plan"
+            )
             blob = freeze(par.plan)
             with par.lock.open("xb") as f:
                 f.write(blob)
             print(json.dumps({"seal": sha(blob)}))
         else:
             require(0 < par.timeout, "positive timeout required")
+            if par.op == "regrade":
+                out = regrade(
+                    par.prior_result,
+                    par.prior_seal,
+                    par.original_lock,
+                    par.lock,
+                    par.seal,
+                    par.records,
+                    par.checker,
+                    par.timeout,
+                )
+                print(encode(out).decode(), end="")
+                return int(out["after"]["unresolved"] > 0)
             out = run(par.lock, par.seal, par.records, par.checker, par.timeout)
             print(encode(out).decode(), end="")
             return int(out["report"]["unresolved"] > 0)

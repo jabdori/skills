@@ -1,6 +1,6 @@
 # 총괄 운영 절차
 
-연구 성공 여부를 가르는 질문은 “어떤 근거 때문에 다음에 다른 일을 했는가?”다. 개별 실험, 실제 적용, 현장에서의 인수와 사용자 목표 전체를 따로 판단한다. 기간과 규모에 따라 증거를 생략하지 않는다.
+[독립 수락 기준](acceptance.md)과 원래 지시를 먼저 맞춘다. 연구 성공 여부를 가르는 질문은 “어떤 근거 때문에 다음에 다른 일을 했는가?”다. 개별 실험, 실제 적용, 현장에서의 인수와 사용자 목표 전체를 따로 판단한다. 기간과 규모에 따라 증거를 생략하지 않는다.
 
 [정본과 목표 대조 코드](../scripts/workflow.py)는 운영 기준·판단·참조를 검산한다. [배정과 자원 대조 코드](../scripts/coord.py)는 각 시도와 회수 결과, 비용 및 권한의 연결을 확인한다. 직접 실행할 명령은 아래의 등록·장부 도구를 사용한다.
 
@@ -24,15 +24,15 @@
 
 아래 파일은 허용된 연구 폴더에서 관리한다. 실행 예시의 `$S`는 이 스킬 폴더다. Python 3.9 이상에서 `python3 -IB`로 실행한다. 쓰기 권한이 없으면 실행하지 않는다. 기존 기록이 있다면 새로 시작하기 전에 아래 ‘기존 기록’ 절을 먼저 본다.
 
-1. 실제 요청에서 `intake.txt`를 보존하고 `manuscript.md`에 원고를 작성한다. 본문 안의 참조는 `[원래 지시](event:U1)`처럼 등록할 사건 ID를 쓴다. 최신 결론은 `[현재 결론](current:목표ID)`로, 이전 결론은 `[당시 결론](past:판단ID)`로 구분한다. 현재 결론이 아직 확정되지 않았으면 최신 근거와 보류 사유를 쓴다. 링크는 해당 원기록으로 연결된다. 지시나 관찰이 빠졌으면 원문을 복구하거나 확인 불가 상태를 명시한다.
+1. 실제 요청에서 `intake.txt`를 보존하고 `manuscript.md`에 원고를 작성한다. [양식](../assets/manuscript.md)의 항목을 모두 채운다. 본문 안의 참조는 `[원래 지시](event:U1)`처럼 등록할 사건 ID를 쓴다. 최신 결론은 `[현재 결론](current:목표ID)`로, 이전 결론은 `[당시 결론](past:판단ID)`로 구분한다. 현재 결론이 아직 확정되지 않았으면 최신 근거와 보류 사유를 쓴다. 링크는 해당 원기록으로 연결된다. 지시나 관찰이 빠졌으면 원문을 복구하거나 확인 불가 상태를 명시한다.
 2. 아래와 같이 `project.json`을 원자료와 별도로 대조해 작성한다. **참고용 가상 사례**다. 모델·가격·권한·목표 수는 환경에서 확정한다. `calls` 등 자원의 단위는 프로젝트 전체에서 동일하게 쓴다.
 
 ```json
 {
   "lead":"lead","models":[],"limits":{},
   "goals":[
-    {"id":"G","text":"창구에서 접수를 인계한다","criterion":"재입력 없이 정확한 처리 결과를 받음","owner":"lead","origin":"최초 요청","next":"현재 경로 재현","needs":["verify"],"approval":"lead","priority":1,"after":[],"reviews":0,"families":0,"controls":[]},
-    {"id":"T","parent":"G","text":"접수 누락의 원인을 구별한다","criterion":"원문에서 두 방식의 차이를 재현","owner":"analyst","origin":"최초 요청","next":"대조군 고정","needs":["run"],"approval":"lead","reviews":0,"families":0,"controls":["experiment"]}
+    {"id":"G","text":"창구에서 접수를 인계한다","criterion":"재입력 없이 정확한 처리 결과를 받음","owner":"lead","origin":"최초 요청","next":"현재 경로 재현","needs":["apply","verify","use","review"],"approval":"lead","priority":1,"after":[],"reviews":2,"families":0,"controls":["product","audit","critic","overlap"]},
+    {"id":"T","parent":"G","text":"접수 누락의 원인을 구별한다","criterion":"원문에서 두 방식의 차이를 재현","owner":"analyst","origin":"최초 요청","next":"대조군 고정","needs":["run","review"],"approval":"lead","reviews":2,"families":0,"controls":["experiment","audit","critic"]}
   ],
   "sources":[
     {"id":"U1","text":"접수 누락의 원인과 실제 처리 경로","channel":"original","file":"intake.txt","part":"요청 전문","goals":["G","T"],"origin":"직접 요청"}
@@ -51,7 +51,7 @@ python3 -IB "$S/scripts/study.py" check study --managed --observed observed.json
 python3 -IB "$S/scripts/study.py" next study
 ```
 
-`start`는 등록된 목표와 원문, 각 목표의 조건, 전체 원고가 있어야 시작한다. `observed.json`은 별도로 고정한 원래 범위다. 목표의 최초 담당·다음 행동과 지시 원문, 목표별 완료 기준·필요 단계·선행 조건·검토 수·승인자, 허용 모델과 자원 상한을 확인한다. 모든 목표를 넣고 최초와 달라진 별도 승인이나 추가 지시는 원문으로 확인한 뒤 목록의 새 판을 만든다. `--observed`를 start와 append에 주면 기록을 반영하기 전에 비교한다. 같은 잘못된 목록에서 둘을 만들면 그 오류를 탐지하지 못한다. 제출자나 검증자가 직접 최초 요청·추가 지시와 대조한 후 검토한 판의 지문을 별도 위치에 보존한다. `intake study`의 출력은 차이를 찾을 때만 참고한다. 빠진 항목을 감추려고 비교할 기준을 현재 장부에서 다시 뽑지 않는다.
+예시의 빈 모델 목록은 사람이 직접 검토하는 경우다. 새 모델이나 외부 호출을 승인하지 않는다. 허용된 모델이 있으면 정확한 이름과 한도를 등록한다. `start`는 등록된 목표와 원문, 각 목표의 조건, 전체 원고가 있어야 시작한다. `observed.json`은 별도로 고정한 원래 범위다. 목표의 최초 담당·다음 행동과 지시 원문, 목표별 완료 기준·필요 단계·선행 조건·검토 수·승인자, 허용 모델과 자원 상한을 확인한다. 모든 목표를 넣고 최초와 달라진 별도 승인이나 추가 지시는 원문으로 확인한 뒤 목록의 새 판을 만든다. `--observed`는 시작할 때와 발급·판정·적용 등 민감한 기록을 넣을 때 필수다. 모든 추가 명령에서 해당 판의 독립 목록을 전달한다. 같은 잘못된 목록에서 둘을 만들면 그 오류를 탐지하지 못한다. 제출자나 검증자가 직접 최초 요청·추가 지시와 대조한 후 검토한 판의 지문을 별도 위치에 보존한다. `intake study`의 출력은 차이를 찾을 때만 참고한다. 빠진 항목을 감추려고 비교할 기준을 현재 장부에서 다시 뽑지 않는다.
 
 ### 세션 목표 대조
 
@@ -77,25 +77,25 @@ python3 -IB "$S/scripts/study.py" check study --managed --expect "$HEAD_ID" --ob
 
 ### 계획까지만 요청한 경우
 
-실험을 수행하지 않는다. 목표를 사용자가 요구한 계획의 완성 및 인수로 적고, 완료 조건은 계획이 최초 요청을 충족하는지로 둔다. 문서 확인만 필요한 목표는 `needs`에 `["verify"]`, `controls`에 빈 배열을 둔다. 실제로 필요한 검토와 가림을 생략하지 않는다. 계획 문서의 당초 문제·가정·기준·결과별 후속 결정을 대조한 기록을 붙인다.
+실험을 수행하지 않는다. 목표를 사용자가 요구한 계획의 완성 및 인수로 적고, 완료 조건은 계획이 최초 요청을 충족하는지로 둔다. 문서 확인만 필요한 목표는 `needs`에 `["verify","review"]`, `controls`에 빈 배열을 둔다. 검토할 권한이나 독립 수락자가 없으면 계획을 전달하고 확인되지 않은 항목은 열린 상태로 둔다. 실제로 필요한 검토와 가림을 생략하지 않는다. 계획 문서의 당초 문제·가정·기준·결과별 후속 결정을 대조한 기록을 붙인다.
 
 ```json
 [
   {"id":"Plan1","kind":"plan","goal":"G","by":"lead","text":"설계안의 네 가지 요구를 원문과 대조한다","refs":["U1"]},
   {"id":"Draft1","kind":"candidate","goal":"G","by":"writer","text":"실행 전 설계안","refs":["Plan1"],"files":[{"path":"plan.md","part":"전체"}]},
   {"id":"Check1","kind":"verify","goal":"G","by":"lead","text":"요구별 위치와 분기·미실행 확인","refs":["Draft1"],"target":"Draft1","result":"pass","files":[{"path":"review.md","part":"네 항목 대조"}]},
-  {"id":"Doc1","kind":"decision","goal":"G","by":"lead","text":"설계와 문서 대조까지 마쳤다. 모델 성능은 미검증이다.","state":"met","owner":"lead","next":"실행 요청을 받으면 승인 범위부터 재검토","refs":["U1","Check1"]}
+  {"id":"Doc1","kind":"decision","goal":"G","by":"lead","text":"내부 대조를 마쳤다. 독립 수락과 모델 성능은 미검증이다.","state":"unverified","owner":"lead","next":"허용된 독립 검토를 회수하고 계획만 판정한다","refs":["U1","Check1"]}
 ]
 ```
 
-이는 단일 문서 목표만 있는 경우다. 다른 목표나 후속 지시가 있으면 그 결과·미결과 해당 참조를 함께 반영한다. 계획을 작성하며 얻게 된 예상치를 실험의 성공 증거로 넣지 않는다.
+이는 단일 문서 목표만 있는 경우다. 위 확인은 검토 전의 자체 대조다. 실제 회신을 회수하면 `board → review → verify → decision` 순으로 새 근거를 남긴다. 기존 `Check1`은 이력으로 유지하고 새 확인의 증거를 이전 것과 구분한다. 다른 목표나 후속 지시가 있으면 그 결과·미결과 해당 참조를 함께 반영한다. 계획을 작성하며 얻게 된 예상치를 실험의 성공 증거로 넣지 않는다.
 
 ### 사건과 원고를 갱신한다
 
 [사건 형식](operations.md)과 같은 UTF-8 JSON 배열을 쓴다. 모든 경로는 입력 배열 파일이 있는 곳 아래에 둔다. `plan`은 비교 전에, `candidate`는 실제 판을 정할 때, 각 시도·검토·적용·사용·판정은 발생한 순서대로 추가한다. 배정과 외부 행동은 별도 사건이다.
 
 - `source`는 `goal`에 대표 목표를 지정하고 `data`에 `channel, goals, origin, supersedes`를 적는다. 최초 이후에는 `original, followup, correction, side, independent, comment, insight`의 의미를 구분한다. `files`에 실제 원문을, `refs`에 대체한 원래 출처를 넣는다. 중지와 재개는 해당 목표의 실제 `pause`와 `resume`도 기록한다. 보조 의견만으로 권한을 부여하지 않는다.
-- `contract`는 새 하위 목표마다 총괄이 작성한다. `data`는 `after`에 먼저 충족돼야 하는 목표 ID 배열, `priority`에 작은 값부터의 순서, `approval`에 판단 권한자, `reviews`와 `families`에 요구한 별도 검토 수와 실제 관찰된 계열 수, `controls`에 필요한 추가 검사를 담는다. `experiment`는 run, `product`는 apply·verify·use, 독립 검토 수를 지정하면 review가 필요하다. `audit`와 `screen`은 별도 검산과 화면 검토다. 새 제품 목표는 `prepare`가 `overlap`도 추가해 미사용 사례를 실제 입력으로 대조한다. 요구한 검사를 몰래 줄이지 않는다. 추가 검사는 별도의 연결된 목표로 둔다.
+- `contract`는 새 하위 목표마다 총괄이 작성한다. `data`는 `after`에 먼저 충족돼야 하는 목표 ID 배열, `priority`에 작은 값부터의 순서, `approval`에 판단 권한자, `reviews`와 `families`에 요구한 별도 검토 수와 실제 관찰된 계열 수, `controls`에 필요한 추가 검사를 담는다. `experiment`는 run, `product`는 apply·verify·use가 필요하다. 모든 운영 목표는 review를 포함하고 [최소 기준](acceptance.md)을 따른다. `audit`와 `screen`은 별도 검산과 화면 검토다. 새 제품 목표는 `prepare`가 `overlap`도 추가해 미사용 사례를 실제 입력으로 대조한다. 요구한 검사를 몰래 줄이지 않는다. 추가 검사는 별도의 연결된 목표로 둔다.
 - `decision`으로 상위 결정을 다시 볼 때 원래 실패·그 뒤 바뀐 행동·미결을 직접 읽고 참조한다. `study.py impact study 사건ID`로 선행·후속 기록을 추적한다. 이 조회는 명시적으로 연결한 경로만 보여 준다. 실제 누락은 원문과 다시 대조한다.
 - `direction`은 총괄이 직접 현황과 관련 본문을 편집한 다음 연결한다. `revision.json` 예시는 다음과 같다.
 
@@ -120,8 +120,8 @@ python3 -IB "$S/scripts/study.py" brief study
 
 ### 기존 기록과 완료 판단
 
-기존 형식의 장부는 그대로 읽힌다. 기존 `init` 기록이 있으면 검증된 백업 사본에서 원래 목표와 그 순서를 유지하고, `prepare` 결과에서 이미 있는 목표 사건을 빼고 그 뒤의 charter·contract·source·direction을 연결한다. 옛 지시가 이미 원문 파일에 연결되어 있으면 기존 ID를 재사용하고 중복 등록하지 않는다. 빠진 원문을 복원하고 현행 목표·근거 목록과 대조한다. 이전 합격은 새 운영 기준에서 자동 승계하지 않는다. 새로 옮긴 기록은 실제 발생 시각과 사후 등록 시각을 구별한다.
+기존 형식의 장부는 그대로 읽힌다. 기존 운영 기준이 있는 장부는 [구판 재검사](acceptance.md#이전-장부를-다시-검증할-때)를 먼저 따른다. 기존 `init` 기록이 있으면 검증된 백업 사본에서 원래 목표와 그 순서를 유지하고, `prepare` 결과에서 이미 있는 목표 사건을 빼고 그 뒤의 charter·contract·source·direction을 연결한다. 옛 지시가 이미 원문 파일에 연결되어 있으면 기존 ID를 재사용하고 중복 등록하지 않는다. 빠진 원문을 복원하고 현행 목표·근거 목록과 대조한다. 이전 합격은 새 운영 기준에서 자동 승계하지 않는다. 새로 옮긴 기록은 실제 발생 시각과 사후 등록 시각을 구별한다.
 
-`check --managed`는 현재 판단 갱신을, `check --observed`는 별도 원문·목표 목록과의 일치를 확인한다. **전체 인수 전** `check study --expect "$HEAD_ID" --managed --observed observed.json --require-complete`로 미결·누락·등록된 실제 배정·판·검토·한도를 함께 검사한다. 세션 목표가 있으면 위와 같이 같은 검사에 `--observed-goal`도 지정한다. `--require-active-complete`는 명시적으로 철회된 범위를 분리한 경우에만 사용한다. 미결이 남으면 1, 입력·판·요건 연결이 틀리면 2로 종료한다. 새 근거가 들어오면 결정을 갱신한 뒤 다시 확인한다.
+`check --managed`는 현재 판단 갱신을, `check --observed`는 별도 원문·목표 목록과의 일치를 확인한다. **전체 인수 전** `check study --expect "$HEAD_ID" --managed --observed observed.json --restored recovered/study --require-complete`로 미결·누락·등록된 실제 배정·판·검토·한도를 함께 검사한다. 세션 목표가 있으면 위와 같이 같은 검사에 `--observed-goal`도 지정한다. `--require-active-complete`는 명시적으로 철회된 범위를 분리한 경우에만 사용한다. 미결이 남으면 1, 입력·판·요건 연결이 틀리면 2로 종료한다. 새 근거가 들어오면 결정을 갱신한 뒤 다시 확인한다.
 
 정본의 결론 및 외부 활동은 총괄이 직접 확인한다. 명령을 실행해 등록하지 않은 자료원, 호스트에서 따로 실행한 작업, 사람의 실제 신원과 수락 의사, 원문의 의미와 외부 동작은 자동으로 인증되지 않는다.

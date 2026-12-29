@@ -84,7 +84,8 @@ def verify_observation(o, phase, seal):
             "case",
         )
         require(
-            c["kind"] in ("normal", "counter", "restart", "fresh", "rollback", "handoff", "installed"),
+            c["kind"]
+            in ("normal", "counter", "restart", "fresh", "rollback", "handoff", "installed"),
             "case kind",
         )
         for k in ("expected", "actual", "evidence"):
@@ -145,8 +146,30 @@ def evidence(book, e):
         "the first file of the candidate is the selected product manifest",
     )
     m = get(receipt["manifest"])
+    if book.flow.standard:
+        obj(m, "format files commit tree", "product manifest")
+        goal = book.goals[e["goal"]]
+        if "experiment" in book.flow.contracts[e["goal"]]["controls"]:
+            trial = book.flow.trials.get(goal["latest"].get("run"))
+            from standards import deployable_pins
+
+            require(
+                trial and deployable_pins(receipt["manifest"], m).intersection(trial["subjects"]),
+                "installed edition was not a compared subject",
+            )
+        from standards import deployable_pins
+
+        for dep in book.flow.contracts[e["goal"]]["after"]:
+            prior = book.goals[dep]
+            trial = book.flow.trials.get(prior["latest"].get("run"))
+            if trial and trial.get("adopted") is not None:
+                require(
+                    trial["adopted"] in deployable_pins(receipt["manifest"], m),
+                    "installed edition differs from adopted prerequisite",
+                )
     require(
-        m["format"] == FORMAT and m["files"] == receipt["files"] and m["files"], "edition file mismatch"
+        m["format"] == FORMAT and m["files"] == receipt["files"] and m["files"],
+        "edition file mismatch",
     )
     require(
         all(
@@ -161,6 +184,16 @@ def evidence(book, e):
     verify_observation(obs, e["kind"], receipt["manifest"])
     seen = book.used_proofs.get((e["goal"], e["kind"]), set())
     require(set(receipt["evidence"].values()) - seen, "a new observation requires new raw evidence")
+    if book.flow.standard:
+        require(
+            not set(receipt["evidence"].values()).intersection(seen),
+            "a new observation requires new raw evidence",
+        )
+        if "improvement" in book.flow.contracts[e["goal"]]["controls"] and e["kind"] == "use":
+            require(
+                any(c["kind"] == "rollback" for c in obs["cases"]),
+                "prove reversible use on a subsequent task",
+            )
     require(
         set(receipt["evidence"]) == {c["evidence"] for c in obs["cases"]}
         and set(receipt["evidence"].values())

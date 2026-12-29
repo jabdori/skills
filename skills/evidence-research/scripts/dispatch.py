@@ -26,20 +26,40 @@ def read_host(exe, run, task):
         require(data.get("ok") is True, "host observation unavailable")
         return data["result"]
 
-    require(get("run-current").get("runId") == run, "run not currently bound")
+    from orca_probe import continuation, check_scope, binding
+
+    binding(get("run-current"), run)
     page = get("task-list", "--run", run, "--full")
-    require(not page.get("nextCursor") and not page.get("hasMore"), "incomplete tasks")
+
+    check_scope(page, run)
+    require(continuation(page) is None, "incomplete tasks")
+    require(
+        isinstance(page["tasks"], list)
+        and page.get("page", {}).get("total", len(page["tasks"])) == len(page["tasks"]),
+        "missing tasks before dispatch",
+    )
+    seen = set()
     for r in page["tasks"]:
-        require("title" in r and r.get("runId", run) == run, "unknown task record")
-        require(r["title"] != task, "matching request already on host; reconcile instead")
+        check_scope(r, run)
+        ident = label(r.get("id"))
+        require(ident not in seen, "duplicate task ID")
+        seen.add(ident)
+        name = r.get("title", r.get("task_title"))
+        require(label(name) and name == r.get("task_title", name), "unknown task record")
+        require(name != task, "matching request already on host; reconcile instead")
+    binding(get("run-current"), run)
 
 
 def validate(book, attempt, spec, consent, cwd):
     flow = book.flow
     require(flow.team and attempt in flow.team.attempts, "unknown attempt")
+    require(flow.standard, "upgrade the agreement before dispatch")
     a = flow.team.attempts[attempt]
+    require(a["retry"] is None, "automatic issuance supports only the initial attempt")
+    require(not flow.team.runtime_blocks(a["goal"]), "resolve current host or budget gaps first")
     t = flow.team.tasks[a["task"]]
     g = a["goal"]
+    require(not t.get("stale") and not a.get("stale"), "superseded assignment")
     require(
         a["state"] == "reserved" and a["host"] == "orca" and t["current"] == attempt,
         "not a new local Orca reservation",
@@ -47,11 +67,15 @@ def validate(book, attempt, spec, consent, cwd):
     require(not flow.stopped(book, g) and not flow.dependencies(book, g), "paused or unavailable")
     require(t["target"] is None or t["target"] == book.goals[g]["target"], "stale target")
     require(
-        sha(spec) in artifacts(book.events[a["task"]]) and spec.decode().strip(), "different task spec"
+        sha(spec) in artifacts(book.events[a["task"]]) and spec.decode().strip(),
+        "different task spec",
     )
-    obj(consent, "attempt run agent model effort expires spec owner directory head", "worker permit")
+    obj(
+        consent, "attempt run agent model effort expires spec owner directory head", "worker permit"
+    )
     require(
-        identity(consent["owner"]) == identity(flow.contracts[g]["approval"]), "check named approver"
+        identity(consent["owner"]) == identity(flow.contracts[g]["approval"]),
+        "check named approver",
     )
     require(
         consent["run"] == a["run"]
@@ -65,7 +89,8 @@ def validate(book, attempt, spec, consent, cwd):
     require(label(consent["agent"]) and not consent["agent"].startswith("-"), "invalid agent")
     if consent["model"] is not None:
         require(
-            consent["model"] == a["model"] and not a["model"].startswith("-"), "wrong assigned model"
+            consent["model"] == a["model"] and not a["model"].startswith("-"),
+            "wrong assigned model",
         )
     if consent["effort"] is not None:
         require(
@@ -145,16 +170,46 @@ def invoke(args):
         validate(book, key, spec, c, Path.cwd())
         fresh(root, book, tmp / "event.json", args.observed)
         head = book.heads[-1]
-        read_host(args.cli, a["run"], title)
-        latest = load(root)
-        expected(latest, head)
-        compare_scope(latest, args.observed)
-        require(
-            instant(c["expires"]) > datetime.now(timezone.utc)
-            and local(args.permit.parent.resolve(), args.permit.name).read_bytes() == permit
-            and local(args.spec.parent.resolve(), args.spec.name).read_bytes() == spec,
-            "approval or task changed, reconcile reservation",
-        )
+        try:
+            read_host(args.cli, a["run"], title)
+            latest = load(root)
+            expected(latest, head)
+            compare_scope(latest, args.observed)
+            require(
+                instant(c["expires"]) > datetime.now(timezone.utc)
+                and local(args.permit.parent.resolve(), args.permit.name).read_bytes() == permit
+                and local(args.spec.parent.resolve(), args.spec.name).read_bytes() == spec,
+                "approval or task changed, reconcile reservation",
+            )
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            RuntimeError,
+            AttributeError,
+            OSError,
+            subprocess.SubprocessError,
+        ):
+            # This process has not crossed the worker-start boundary. A timeout below it stays unknown.
+            latest = load(root)
+            expected(latest, head)
+            private_file(
+                tmp / "preflight.json", encode(dict(attempt=key, head=head, invoked=False))
+            )
+            task = a["task"]
+            abort = dict(
+                id="not-sent." + key,
+                kind="cancel",
+                goal=a["goal"],
+                by=latest.flow.team.lead,
+                refs=[task, key, "submit." + key],
+                text="Stopped before worker-start was called. Reconcile the host before new work.",
+                files=[dict(path="preflight.json", part="dispatch boundary")],
+                data=dict(task=task, unissued=key, submission="submit." + key),
+            )
+            private_file(tmp / "abort.json", encode([abort]))
+            fresh(root, latest, tmp / "abort.json", abort_before_call=True)
+            raise
         # No retry: timeout or lost stdout may follow an effective dispatch.
         result = subprocess.run(
             cmd + ["--spec-file", str(tmp / "spec.txt")], capture_output=True, timeout=120
@@ -162,6 +217,18 @@ def invoke(args):
         private_file(args.receipt, result.stdout)
         raw = parse(result.stdout.decode())
         require(result.returncode == 0 and raw.get("ok") is True, "host did not confirm the start")
+        from orca_probe import binding
+
+        row = raw.get("result")
+        binding(row, a["run"])
+        require(
+            isinstance(row, dict)
+            and row.get("runId") == a["run"]
+            and label(row.get("dispatchId"))
+            and label(row.get("taskId"))
+            and row.get("state") in ("ready", "running", "starting", "dispatched"),
+            "check the actual host assignment before proceeding",
+        )
         return dict(
             submitted=True,
             head=head,

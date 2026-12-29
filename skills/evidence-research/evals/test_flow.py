@@ -23,6 +23,7 @@ import experiment
 import orca_probe
 import dispatch
 import overlap
+import standards
 
 
 def data(o):
@@ -93,7 +94,7 @@ def core():
     ]
 
 
-def decide(i="D", refs="U1 R", state="met"):
+def decide(i="D", refs="U1 R A B", state="met"):
     return record(i, "decision", refs=refs, state=state, owner="lead", next="check evidence")
 
 
@@ -127,6 +128,12 @@ class Workspace(unittest.TestCase):
             "review",
             "second",
             "third",
+            "cost-M",
+            "cost-M2",
+            "cost-M3",
+            "cost-M4",
+            "cost-ch",
+            "cost-credit",
         ):
             (self.root / f).write_bytes(("new " + f).encode())
         self.save("draft", draft(1))
@@ -158,19 +165,51 @@ class Workspace(unittest.TestCase):
         self.index = self.root / "observed.json"
         self.instance("prepare", fn, self.first, tool=lead)
         self.instance("index", fn, self.index, tool=lead)
-        self.current = self.instance("start", self.book, self.first)
+        self.current = self.instance("start", self.book, self.first, "--observed", self.index)
         self.initial = self.current["head"]
 
     def append(self, rows, code=0):
         self.save(self.step, rows)
+        critical = any(
+            r["kind"]
+            in (
+                "charter",
+                "upgrade",
+                "contract",
+                "launch",
+                "submit",
+                "grant",
+                "consent",
+                "intent",
+                "board",
+                "review",
+                "apply",
+                "use",
+                "budget",
+                "decision",
+            )
+            for r in rows
+        )
         v = self.instance(
-            "append", self.book, self.step, "--expect", self.current["head"], code=code
+            "append",
+            self.book,
+            self.step,
+            "--expect",
+            self.current["head"],
+            *(["--observed", self.index] if critical else []),
+            code=code,
         )
         if code == 0:
             self.current = v
         else:
             self.assertEqual(self.current["head"], self.instance("check", self.book)["head"])
         return v
+
+    def copy_for_check(self):
+        dst = self.root / ("restored-" + self.current["head"][:14])
+        if not dst.exists():
+            self.instance("restore", self.book, dst, "--expect", self.current["head"])
+        return dst
 
     def done(self, code=0):
         return self.instance(
@@ -181,6 +220,8 @@ class Workspace(unittest.TestCase):
             "--observed",
             self.index,
             "--require-complete",
+            "--restored",
+            self.copy_for_check(),
             code=code,
         )
 
@@ -206,7 +247,7 @@ class Editorial(Workspace):
 
     def test_full_operating_sections_and_six_distinct_judgments(self):
         self.open_book()
-        self.append(core() + [decide()])
+        self.append(signed_run() + [decide()])
         valid = draft(2)
         for label in (
             "최종 복원 확인",
@@ -255,6 +296,8 @@ class Editorial(Workspace):
                 self.current["head"],
                 "--observed-goal",
                 source,
+                "--restored",
+                self.copy_for_check(),
                 *flags,
                 code=code,
             )
@@ -268,7 +311,7 @@ class Editorial(Workspace):
         self.goal_check("active", 2, text="new request\n")
         self.goal_check("active", 2, source="missing")
         self.goal_check("unknown", 2)
-        self.append(core() + [decide()])
+        self.append(signed_run() + [decide()])
         self.goal_check("complete", 2)
         self.append([stamp()])
         self.goal_check("complete", flags=("--require-complete",))
@@ -312,7 +355,7 @@ class Editorial(Workspace):
         self.open_book()
         self.assertEqual(self.current["pipeline"]["next"][0]["state"], "owner-action")
         self.done(1)
-        self.append(core() + [decide()])
+        self.append(signed_run() + [decide()])
         self.done(1)
         self.instance("check", self.book, "--managed", code=2)
         self.append([stamp()])
@@ -331,7 +374,7 @@ class Editorial(Workspace):
 
     def test_omission_stale_manuscript_and_invalid_link(self):
         self.open_book()
-        self.append(core() + [decide()])
+        self.append(signed_run() + [decide()])
         for bad in (
             draft(1),
             draft(2).split("## 11.")[0],
@@ -349,7 +392,7 @@ class Editorial(Workspace):
 
     def test_sources_and_approval_reopened(self):
         self.open_book()
-        self.append(core() + [decide(), stamp()])
+        self.append(signed_run() + [decide(), stamp()])
         self.done()
         self.append(
             [
@@ -375,16 +418,16 @@ class Editorial(Workspace):
         v = boot()
         events, obs = lead.proposal(self.save("project", v))
         self.index = self.save("observed", obs)
-        old = [events[0], record("P", "plan"), *core()[1:], decide(refs="R")]
+        old = [dict(events[0], needs=["run"]), record("P", "plan"), *core()[1:], decide(refs="R")]
         self.current = self.instance("init", self.book, self.save("legacy", old))
         self.instance("check", self.book, "--managed", code=2)
         self.assertFalse(self.current["unresolved"])
-        self.append(events[1:])
-        self.done(1)
+        self.append(events[1:], 2)
+        self.assertNotIn("pipeline", self.instance("check", self.book))
 
     def test_updated_draft_from_editor(self):
         self.open_book()
-        self.append(core() + [decide()])
+        self.append(signed_run() + [decide()])
         fn = self.save(
             "editor",
             dict(
@@ -477,7 +520,7 @@ def collect(name="C", a="L", s="S", verdict="accepted"):
 
 
 def cost(name="M", ref="L", n=2):
-    return op(name, "charge", ref, reference=ref, items=dict(calls=n))
+    return op(name, "charge", ref, files="cost-" + name, reference=ref, items=dict(calls=n))
 
 
 def panel(name="B", reports=None, refs="C", findings=None, proof="verified"):
@@ -493,8 +536,70 @@ def panel(name="B", reports=None, refs="C", findings=None, proof="verified"):
     )
 
 
-def review():
-    return record("A", "review", by="peer", refs="R C", files="review", target="V", result="pass")
+def review(name="A", board="B", run="R", file="review"):
+    return record(
+        name,
+        "review",
+        by="peer",
+        refs=" ".join(x for x in ["V", run, "C", "S", board] if x),
+        files=file,
+        target="V",
+        result="pass",
+    )
+
+
+def signed_signal(
+    role="reviewer", owner="peer", subject=b"new subject", run="R", findings=(), controls=(), **kw
+):
+    msg = signal(**kw)
+    msg["by"] = owner
+    msg["data"]["assessment"] = dict(
+        target="V",
+        edition=study.sha(subject),
+        role=role,
+        run=run,
+        findings=list(findings),
+        checks={k: "checked " + k for k in standards.panel_topics(dict(controls=controls), role)},
+    )
+    return msg
+
+
+def signed_run():
+    return core() + [task(), launch(), signed_signal(), collect(), cost(), panel(), review()]
+
+
+def broad_panel(test, subject, flags, run=None):
+    tasks = []
+    refs = []
+    rows = []
+    for j, (owner, role, model) in enumerate(
+        (
+            ("peer", "reviewer", "local"),
+            ("independent", "reviewer", "two"),
+            ("opponent", "critic", "local"),
+            ("checker", "auditor", "two"),
+        ),
+        1,
+    ):
+        suffix = "" if j == 1 else str(j)
+        t, a, s, c, k = [z + suffix for z in ("T", "L", "S", "C", "M")]
+        tasks.append(t)
+        refs.append(c)
+        msg = signed_signal(
+            role, owner, subject, run, controls=flags, name=s, attempt=a, model=model
+        )
+        test.save("report-" + s, owner + " report")
+        msg["files"][0]["path"] = "report-" + s
+        rows.extend(
+            [
+                task(t, role, owner=owner),
+                launch(a, t, reserve=1, model=model),
+                msg,
+                collect(c, a, s),
+                cost(k, a, n=1),
+            ]
+        )
+    return rows + [panel(reports=tasks, refs=" ".join(refs)), review(run=run)]
 
 
 def consent(grant="Auth", event="consent", **kw):
@@ -503,7 +608,7 @@ def consent(grant="Auth", event="consent", **kw):
         destination="sandbox",
         target="V",
         expires="2099-10-01T00:00:00Z",
-        requires=["R"],
+        requires=["R", "A"],
     )
     values.update(kw)
     return op(grant, event, **values)
@@ -519,7 +624,7 @@ def grant(i="Grant"):
         destination="sandbox",
         target="V",
         expires="2099-10-01T00:00:00Z",
-        requires=["R"],
+        requires=["R", "A"],
     )
 
 
@@ -527,7 +632,7 @@ def intent(i="Go", grant_id="Grant", key="once"):
     return op(
         i,
         "intent",
-        grant_id,
+        grant_id + " B",
         grant=grant_id,
         action="send",
         destination="sandbox",
@@ -540,11 +645,11 @@ def intent(i="Go", grant_id="Grant", key="once"):
 class Team(Workspace):
     def test_model_exit_is_not_acceptance(self):
         self.open_book()
-        self.append(core() + [task(), launch(), signal()])
-        self.append([decide()], 2)
+        self.append(core() + [task(), launch(), signed_signal()])
+        self.append([decide(refs="U1 R")], 2)
         self.append([collect()])
-        self.append([decide()], 2)
-        self.append([cost(), decide(), stamp()])
+        self.append([decide(refs="U1 R")], 2)
+        self.append([cost(), panel(), review(), decide(), stamp()])
         self.done()
 
     def test_unassigned_work_and_cancel_on_stop(self):
@@ -558,7 +663,8 @@ class Team(Workspace):
         self.append([op("K", "cancel", "T", task="T")])
         self.assertEqual(self.current["pipeline"]["next"][0]["state"], "stopped")
         self.append([record("back", "resume", refs="stop", origin="owner", files="second")])
-        self.append([decide(refs="U1 stop back R")])
+        self.append([decide(refs="U1 stop back R")], 2)
+        self.assertEqual(self.instance("next", self.book)["next"][0]["state"], "update")
 
     def test_budget_and_allowed_models(self):
         self.open_book(cap=5)
@@ -568,7 +674,12 @@ class Team(Workspace):
         self.append([launch("L2", "T2")], 2)
         self.append([signal(), cost(n=None)])
         self.append([launch("L2", "T2", reserve=1)], 2)
-        self.append([op("amount", "reconcile", "M", charge="M", items=dict(calls=2))])
+        self.append(
+            [op("amount", "reconcile", "M", files="cost-M", charge="M", items=dict(calls=2))], 2
+        )
+        self.append(
+            [op("amount", "reconcile", "M", files="verified", charge="M", items=dict(calls=2))]
+        )
         self.append([launch("L2", "T2", reserve=3)])
         self.assertEqual(self.current["pipeline"]["costs"]["calls"]["available"], 0)
 
@@ -593,7 +704,7 @@ class Team(Workspace):
                 launch("L2", retry="L"),
             ]
         )
-        self.append([signal("late", minute=32)])
+        self.append([signal("late", minute=20)])
         self.assertEqual(self.current["pipeline"]["late"], ["late"])
         self.assertEqual(self.current["pipeline"]["tasks"]["T"], "reserved")
 
@@ -613,7 +724,7 @@ class Team(Workspace):
                     state="released",
                     time="2026-01-02T10:30:00Z",
                 ),
-                signal("end", minute=12, resource="active"),
+                signed_signal(name="end", minute=12, resource="active"),
                 collect(s="end"),
                 cost(),
             ]
@@ -637,7 +748,9 @@ class Team(Workspace):
                 rows=[],
             )
 
-        self.append(core() + [task(), launch(), signal(), collect(), cost(), snap("S1", 15, False)])
+        self.append(
+            core() + [task(), launch(), signed_signal(), collect(), cost(), snap("S1", 15, False)]
+        )
         self.append([snap("S0", 12)])
         self.assertEqual(self.current["pipeline"]["late"], ["S0"])
         self.assertIn("incomplete:S1", self.current["pipeline"]["checks"])
@@ -646,24 +759,29 @@ class Team(Workspace):
 
     def test_requires_different_observed_families_and_fresh_review(self):
         self.open_book(reviews=2, families=2, needs=["run", "review"])
-        self.append(core() + [task(), launch(), signal(), collect(), cost(), review(), panel()])
+        self.append(
+            core() + [task(), launch(), signed_signal(), collect(), cost(), panel(), review()]
+        )
         self.append([decide(refs="U1 R A B")], 2)
         self.append(
             [
                 task("T2", owner="other"),
                 launch("L2", "T2", model="two"),
-                signal("S2", "L2", model="two", level="admitted"),
+                signed_signal(
+                    owner="other", name="S2", attempt="L2", model="two", level="admitted"
+                ),
                 collect("C2", "L2", "S2"),
                 cost("M2", "L2"),
                 panel("B2", ["T", "T2"], "C C2"),
+                review("A2", "B2", file="cost-credit"),
             ]
         )
-        self.append([decide(refs="U1 R A B2")], 2)
+        self.append([decide(refs="U1 R A2 B2")], 2)
 
     def test_reviewer_cannot_accept_without_independent_process(self):
         self.open_book()
-        self.append(core() + [task(owner="author"), launch(), signal(), collect(), cost()])
-        self.append([panel()], 2)
+        self.append(core() + [task(owner="author"), launch(), signed_signal(owner="author")])
+        self.append([collect()], 2)
 
     def test_common_singleton_and_unresolved_persist(self):
         self.open_book(reviews=1, needs=["run", "review"])
@@ -677,7 +795,15 @@ class Team(Workspace):
         )
         self.append(
             core()
-            + [task(), launch(), signal(), collect(), cost(), review(), panel(findings=[first])]
+            + [
+                task(),
+                launch(),
+                signed_signal(findings=["finding"]),
+                collect(),
+                cost(),
+                panel(findings=[first]),
+                review(),
+            ]
         )
         self.append([decide(refs="U1 R A B")], 2)
         self.append([panel("B2")], 2)
@@ -689,7 +815,8 @@ class Team(Workspace):
                     proof="third",
                     findings=[dict(first, verdict="false_positive", evidence=pin("third"))],
                 ),
-                decide(refs="U1 R A B2"),
+                review("A2", "B2", file="cost-credit"),
+                decide(refs="U1 R A2 B2"),
                 stamp(),
             ]
         )
@@ -699,16 +826,18 @@ class Team(Workspace):
         self.open_book()
         self.append(core() + [task(), task("T2", deps=["T"])])
         self.append([launch("L2", "T2")], 2)
-        self.append([launch(), signal(), collect(), cost(), launch("L2", "T2")])
+        self.append([launch(), signed_signal(), collect(), cost(), launch("L2", "T2")])
 
     def test_external_action_requires_exact_authority_and_receipt(self):
         self.open_book()
-        self.append(core() + [consent(), grant()])
+        self.append(signed_run() + [consent(), grant()])
         bad = intent()
         bad["data"]["destination"] = "different"
         self.append([bad], 2)
         self.append([intent()])
-        self.append([op("U", "receipt", "Go", intent="Go", key="once", status="unknown")])
+        self.append(
+            [op("U", "receipt", "Go", files="second", intent="Go", key="once", status="unknown")]
+        )
         self.append([intent("dup", key="twice")], 2)
         self.append([decide()], 2)
         self.append(
@@ -731,13 +860,17 @@ class Team(Workspace):
 
     def test_revoked_grant_and_consent_reuse(self):
         self.open_book()
-        self.append(core() + [consent(), grant(), op("stop", "revoke", "Grant", grant="Grant")])
+        self.append(
+            signed_run() + [consent(), grant(), op("stop", "revoke", "Grant", grant="Grant")]
+        )
         self.append([grant("again")], 2)
         self.append([intent()], 2)
 
     def test_changed_candidate_rejects_old_permission(self):
         self.open_book()
-        self.append(core() + [consent(), grant(), record("V2", "candidate", files="second")])
+        self.append(
+            signed_run() + [consent(), grant(), record("V2", "candidate", refs="P", files="second")]
+        )
         self.append([intent()], 2)
 
     def test_expired_grant(self):
@@ -761,9 +894,8 @@ class ProtocolGuard(Workspace):
             "start", self.book, self.save("reduced", intake), "--observed", self.index, code=2
         )
         self.assertFalse(self.book.exists())
-        self.current = self.instance("start", self.book, self.save("reduced", intake))
-        self.append(core() + [decide(), stamp()])
-        self.done(2)
+        self.instance("start", self.book, self.save("reduced", intake), code=2)
+        self.assertFalse(self.book.exists())
 
     def test_supplementary_source_revokes_previous_budget_directive(self):
         self.open_book(cap=2)
@@ -788,7 +920,7 @@ class ProtocolGuard(Workspace):
         self.open_book()
         a = launch()
         a["data"]["host"] = "orca"
-        self.append(core() + [task(), a, signal(), collect(), cost()])
+        self.append(core() + [task(), a, signed_signal(), collect(), cost(), panel(), review()])
         frame = dict(
             host="orca",
             run="lab",
@@ -799,21 +931,49 @@ class ProtocolGuard(Workspace):
             tasks=dict(t="running"),
             complete=True,
         )
-        self.append([op("F", "snapshot", **frame), decide(), stamp()])
+
+        def pages(name):
+            raw = dict(
+                run="lab",
+                observed=frame["observed"],
+                tasks=dict(tasks=[dict(id="t", status=frame["tasks"]["t"])]),
+                pages=[
+                    dict(
+                        cursor=None,
+                        body=dict(
+                            workers=[
+                                dict(
+                                    dispatchId="host-L",
+                                    taskId="t",
+                                    state="succeeded",
+                                    liveness="exited",
+                                )
+                            ]
+                        ),
+                    )
+                ],
+            )
+            self.save(name, raw)
+            return name
+
+        self.append([op("F", "snapshot", files=pages("observed-1"), **frame)])
+        self.append([decide(), stamp()], 2)
         self.done(1)
         self.assertTrue(self.instance("next", self.book)["checks"])
         self.assertEqual(self.instance("next", self.book)["next"][0]["state"], "reconcile")
         self.save("next", draft(3))
         frame.update(tasks=dict(t="completed"), generation=2, observed="2026-01-02T11:40:00Z")
-        self.append([op("F2", "snapshot", **frame), stamp("Last")])
+        self.append(
+            [op("F2", "snapshot", files=pages("observed-2"), **frame), decide(), stamp("Last")]
+        )
         self.done()
 
 
 class Lineage(Workspace):
     def test_no_substituting_old_judgment_as_current(self):
         self.open_book()
-        self.append(core() + [decide(), stamp()])
-        self.append([decide("new", "D R")])
+        self.append(signed_run() + [decide(), stamp()])
+        self.append([decide("new", "D R A B")])
         edited = draft(3) + "\n[latest](event:D)"
         self.save("next", edited)
         path = self.save(
@@ -933,7 +1093,7 @@ class Backups(Workspace):
         self.instance("backup", self.book, first, "--expect", pin, *args, tool=vault, code=2)
         self.git(repo, "update-index", "--no-assume-unchanged", "text")
         v = self.instance("backup", self.book, first, "--expect", pin, *args, tool=vault)
-        self.append(core() + [decide(), stamp()])
+        self.append(signed_run() + [decide(), stamp()])
         (repo / "text").write_text("release")
         latest = self.root / "last"
         args2 = [
@@ -970,7 +1130,7 @@ class Backups(Workspace):
     def test_transfer_set_keeps_intake_and_start_without_old_path(self):
         self.open_book()
         before = self.current["head"]
-        self.append(core() + [decide(), stamp()])
+        self.append(signed_run() + [decide(), stamp()])
         saved = self.root / "bundle"
         self.instance(
             "backup",
@@ -1011,6 +1171,10 @@ class Backups(Workspace):
             "G",
             "--observed",
             copy / "recovery/observed.json",
+            "--expect",
+            a["head"],
+            "--restored",
+            saved / "study",
             "--require-complete",
         )
         self.assertIn("End", (copy / "recovery/brief.md").read_text(encoding="utf8"))
@@ -1075,7 +1239,9 @@ class Deliver(Workspace):
             return record(
                 "stage-" + k,
                 k,
-                refs="V",
+                refs="V B A"
+                + (" stage-apply" if k != "apply" else "")
+                + (" stage-verify" if k == "use" else ""),
                 files="check-" + k + " obs-" + k + " log-" + k,
                 target="V",
                 result="pass",
@@ -1084,7 +1250,13 @@ class Deliver(Workspace):
     def test_live_path_and_edition(self):
         self.capture()
         self.open_book(controls=["product"], needs=["apply", "use", "verify"])
-        self.append([record("P", "plan"), record("V", "candidate", files="files.json subject")])
+        self.append(
+            [
+                record("P", "plan"),
+                record("V", "candidate", by="author", refs="P", files="files.json subject"),
+            ]
+            + broad_panel(self, self.mf.read_bytes(), ["product"])
+        )
         self.append([self.phase("apply", ["installed"])])
         self.phase("verify", ["normal"], 2)
         self.phase("use", ["fresh", "restart"], 2)
@@ -1120,15 +1292,24 @@ class Deliver(Workspace):
         self.save("fresh", [dict(id="fresh", text="b")])
         evidence()
         self.append([log])
-        self.append([decide(refs="U1 stage-apply stage-verify stage-use"), stamp()])
+        self.append([decide(refs="U1 stage-apply stage-verify stage-use A B"), stamp()])
         self.done()
 
     def test_extra_file_cannot_revive_old_receipt(self):
         self.capture()
         self.open_book(controls=["product"], needs=["apply", "use", "verify"])
-        self.append([record("P", "plan"), record("V", "candidate", files="files.json subject")])
+        self.append(
+            [
+                record("P", "plan"),
+                record("V", "candidate", by="author", refs="P", files="files.json subject"),
+            ]
+            + broad_panel(self, self.mf.read_bytes(), ["product"])
+        )
+        self.append([self.phase("apply", ["installed"])])
         row = self.phase("verify", ["normal", "counter"])
-        self.append([row, record("error", "verify", files="third", target="V", result="fail")])
+        self.append(
+            [row, record("error", "verify", refs="V", files="third", target="V", result="fail")]
+        )
         row["id"] = "fake"
         row["files"].append(dict(path="proof", part="unrelated"))
         self.append([row], 2)
@@ -1159,8 +1340,15 @@ class Deliver(Workspace):
         self.append(
             [
                 record("P", "plan"),
-                record("V", "candidate", files="notyet second files.json subject"),
+                record(
+                    "V",
+                    "candidate",
+                    by="author",
+                    refs="P",
+                    files="notyet second files.json subject",
+                ),
             ]
+            + broad_panel(self, (self.root / "notyet").read_bytes(), ["product"])
         )
         self.append([self.phase("apply", ["installed"])], 2)
 
@@ -1172,7 +1360,13 @@ class Deliver(Workspace):
     def test_evidence_without_the_logs_is_not_a_check(self):
         self.capture()
         self.open_book(controls=["product"], needs=["apply", "use", "verify"])
-        self.append([record("P", "plan"), record("V", "candidate", files="files.json subject")])
+        self.append(
+            [
+                record("P", "plan"),
+                record("V", "candidate", by="author", refs="P", files="files.json subject"),
+            ]
+            + broad_panel(self, self.mf.read_bytes(), ["product"])
+        )
         data = self.phase("apply", ["installed"])
         data["files"].pop()
         self.append([data], 2)
@@ -1264,14 +1458,24 @@ print(json.dumps([dict(id=x["id"],correct=x["payload"]["v"],supported=None,
                 record(
                     "P", "plan", files="plan.json cases.jsonl grader.py lock subject second request"
                 ),
-                record("V", "candidate", files="subject second"),
+                record("V", "candidate", refs="P", by="author", files="subject second"),
             ]
         )
-        trial = record("R", "run", files="grades observed.jsonl", target="V", result="pass")
+        trial = record(
+            "R", "run", refs="V", files="grades observed.jsonl", target="V", result="pass"
+        )
         self.save("grades", dict(res, report=dict(res["report"], planned=0)))
         self.append([trial], 2)
         self.save("grades", res)
-        self.append([trial, decide(), stamp()])
+        outcome = dict(
+            decide(),
+            conclusion=dict(
+                outcome="adopt", variant="B", reason="Compare the control and recorded errors"
+            ),
+        )
+        self.append(
+            [trial] + broad_panel(self, b"new subject", ["experiment"], "R") + [outcome, stamp()]
+        )
         self.done()
         self.rows.pop()
         self.assertEqual(self.grade(1)["report"]["unresolved"], 1)
@@ -1348,7 +1552,7 @@ class Issue(Workspace):
         f = {
             "run-current": {"runId": "lab"},
             "task-list": {"tasks": []},
-            "worker-start": {"dispatchId": "stub"},
+            "worker-start": {"dispatchId": "stub", "taskId": "T", "runId": "lab", "state": "ready"},
         }
         self.assertIn("local", args)
         if kind == "worker-start":
@@ -1435,7 +1639,8 @@ class Runtime(Workspace):
         self.assertEqual(d["rows"][1]["resource"], "unknown")
         self.assertEqual(d["pages"], 2)
         self.open_book()
-        self.append([op("snap", "snapshot", **d)])
+        self.save("transcript", t)
+        self.append([op("snap", "snapshot", files="transcript", **d)])
         self.assertIn("untracked:local-1", self.current["pipeline"]["checks"])
 
     def test_incomplete_misordered_duplicate_and_cross_run(self):
@@ -1485,9 +1690,16 @@ class Runtime(Workspace):
 
     def test_multiple_reviewers_and_observed_sources(self):
         self.open_book(reviews=2, families=2, needs=["run", "review"], controls=["audit"])
-        results = core() + [task(), launch(), signal(), collect(), cost(), review()]
+        results = core() + [task(), launch(), signed_signal(findings=["shared"]), collect(), cost()]
         for j, m, role in (("2", "two", "reviewer"), ("3", "local", "auditor")):
-            reply = signal("S" + j, "L" + j, model=m)
+            reply = signed_signal(
+                role=role,
+                owner="person" + j,
+                name="S" + j,
+                attempt="L" + j,
+                model=m,
+                findings=["shared" if j == "2" else "single"],
+            )
             f = "report-" + j
             self.save(f, "report " + j)
             reply["files"][0]["path"] = f
@@ -1509,6 +1721,7 @@ class Runtime(Workspace):
             results
             + [
                 panel(reports=["T", "T2", "T3"], refs="C C2 C3", findings=[common, unique]),
+                review(),
                 decide(refs="U1 R A B"),
                 stamp(),
             ]
@@ -1546,7 +1759,7 @@ class Runtime(Workspace):
         self.index = self.root / "index"
         self.instance("prepare", fn, self.first, tool=lead)
         self.instance("index", fn, self.index, tool=lead)
-        self.current = self.instance("start", self.book, self.first)
+        self.current = self.instance("start", self.book, self.first, "--observed", self.index)
         self.assertEqual(len(self.done(1)["pipeline"]["next"]), 21)
         self.assertEqual(self.current["goals"][0]["next"], "inspect")
         self.assertFalse(self.current["pipeline"]["tasks"])

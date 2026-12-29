@@ -335,7 +335,7 @@ def audit(root, plan, records, seal):
                     receipt["subject"] == r["subject"] and receipt["proof"] == r["proof"],
                     key + ": review points to different evidence")
             require(label(receipt["author"]) == author and
-                    label(receipt["reviewer"]).casefold() != author.casefold(),
+                    unicodedata.normalize("NFKC",label(receipt["reviewer"])).casefold() != unicodedata.normalize("NFKC",author).casefold(),
                     key + ": reviewer and author must be distinct")
             string(receipt["basis"], "review basis")
             require(receipt["verdict"] == "pass", key + ": review not passed")
