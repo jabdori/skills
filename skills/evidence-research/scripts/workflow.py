@@ -142,6 +142,12 @@ class Workflow:
         self.full = False
         self.revision = None
         self.direction_number = 0
+        self.open_at_direction = set()
+        self.pivot = None
+
+    @staticmethod
+    def open_goals(book):
+        return {g for g, row in book.goals.items() if row["state"] not in ("met", "withdrawn")}
 
     def scope(self, book):
         return dict(
@@ -554,7 +560,8 @@ class Workflow:
         touched = set(keys(d["goals"], "changed decisions"))
         require(
             touched and self.dirty <= touched <= book.goals.keys(),
-            "include every affected goal and its ancestors",
+            "include every affected goal and its ancestors, missing "
+            + ", ".join(sorted(self.dirty - touched)),
         )
         require(
             isinstance(d["effects"], dict) and d["effects"].keys() <= self.sources.keys(),
@@ -563,7 +570,8 @@ class Workflow:
         for key, effect in d["effects"].items():
             string(effect, "explain how the source changed or preserved the decision")
             self.effects[key] = effect
-        require(set(self.effects) == self.sources.keys(), "unreconciled source")
+        unseen = self.sources.keys() - self.effects.keys()
+        require(not unseen, "unreconciled source " + ", ".join(sorted(unseen)))
         require(set(d["effects"]) <= set(e.get("refs", [])), "link each new source judgment")
         require(
             list(self.sources)[: len(self.catalog)] == self.catalog,
@@ -607,6 +615,7 @@ class Workflow:
         self.changes.append((n, e["id"], d["goals"], e["text"], string(d["next"], "next action")))
         self.revision = e["id"]
         self.direction_number = n
+        self.open_at_direction = self.open_goals(book)
         self.dirty.clear()
 
     def before(self, book, e):
@@ -878,7 +887,7 @@ class Workflow:
                 continue
             if self.stopped(book, goal):
                 state = "stopped"
-            elif self.team.gaps(goal):
+            elif self.team.gaps(goal) or (self.standard and g["gaps"]):
                 state = "reconcile"
             elif missing or incomplete:
                 state = "prerequisite"
@@ -934,6 +943,7 @@ class Workflow:
                     priority=0,
                     state="reconcile",
                     next="전체 배정 목록과 원자료·미결 상태 대조",
+                    **(dict(scope="all") if self.standard else {}),
                     dependencies=[],
                     tasks=[],
                     issues=missing,
@@ -1000,8 +1010,8 @@ class Workflow:
             )
         return requirements
 
-    def status(self, book):
-        return dict(
+    def status(self, book, **options):
+        status = dict(
             **(
                 dict(standard=self.standard, requirements=self.outstanding(book))
                 if self.standard
@@ -1038,6 +1048,12 @@ class Workflow:
             panels=self.team.batches,
             actions={i: v["state"] for i, v in self.team.intents.items()},
         )
+        if self.standard or options:
+            from continuity import overview
+
+            guide = overview(book, status, **options)
+            status = {"continuity": guide, **status}
+        return status
 
     def render(self, book):
         text = self.text.rstrip() if self.text else "# 현재 판단 작성 전"
@@ -1216,6 +1232,10 @@ class Workflow:
             )
         if self.standard and not lines[-1]:
             lines.append("- 남은 일 없음")
+        if self.standard:
+            from continuity import handoff
+
+            lines += ["", handoff(self.status(book)["continuity"])]
         lines += ["", "## 차단·불명·회수할 결과", ""]
         lines += ["- " + markdown(x) for x in self.issues(book)]
         if self.standard:

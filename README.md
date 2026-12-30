@@ -42,6 +42,10 @@ revisit if the change failed in practice. Stop at the plan.
 
 Use the [decision template](skills/evidence-research/assets/decision.md) to record criteria before seeing results. The [handoff template](skills/evidence-research/assets/handoff.md) tracks unresolved work and current approvals. An [optional Python tool](skills/evidence-research/references/checks.md) checks file versions, paired results and review records locally. A successful check does not establish that a claim is true or authorize an action.
 
+### Keeping earlier work in scope in 3.1.0
+
+An additional request can change one task while the rest of a study stays open. [Check the work before and after the change](skills/evidence-research/references/continuity.md) with `study.py next`. It shows who can continue, which reports need a decision and which tasks are paused or awaiting evidence. Compare current editions and [estimate unreserved work](skills/evidence-research/references/coordination.md) in the project's own units, including staff time, equipment time, storage and cost. No rates or permissions are inferred.
+
 ### Independent acceptance in 3.0.0
 
 [Acceptance rules and migration](skills/evidence-research/references/acceptance.md) separate an author's report from an independent review. Comparative experiments and products require at least two formal reviewers, a critic and a separate auditor. Earlier records remain readable. Preserve the original, then use `lead.py upgrade` on a copy to reopen the relevant work for review. Missing reviewers or authority leave that work unresolved. A local check does not grant permission to publish or run a paid service.

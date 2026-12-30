@@ -41,6 +41,10 @@ $evidence-research 접수 대기 시간을 줄이는 설계와 실험 계획을 
 
 [연구 결정서](skills/evidence-research/assets/decision.md)에 결과를 보기 전 판단 기준을 남기고, [인계 양식](skills/evidence-research/assets/handoff.md)에 미결 조건과 승인 범위를 정리할 수 있습니다. 선택 사항인 [검산 도구](skills/evidence-research/references/checks.md)는 파일의 판과 비교 결과, 검토 기록을 로컬에서 대조합니다. 검산을 통과해도 주장의 진위와 실제 실행 권한은 따로 확인해야 합니다.
 
+### 3.1.0에서 진행 중 추가 요청을 받았을 때
+
+[추가 지시 전후](skills/evidence-research/references/continuity.md)에 `study.py next`로 기존 목표, 실제 담당과 회수할 판단을 확인합니다. 독립적인 일은 계속하고, 중지·대기 중인 일은 재개 조건을 보존합니다. [남은 업무의 자원 수요](skills/evidence-research/references/coordination.md#남은-일의-자원-예측)는 인력과 기기 사용 시간, 비용, 저장 공간 등 각 연구에서 정한 단위로 비교할 수 있습니다. 도구는 단가를 가정하거나 권한을 변경하지 않습니다.
+
 ### 독립 검토와 판정
 
 [3.0.0의 수락 조건](skills/evidence-research/references/acceptance.md)은 운영 장부에서 자체 검증만으로 전체 완료를 처리하지 않습니다. 비교 실험과 제품은 각각 정식 검토자 두 명 이상, 반론 담당과 별도 검산 담당이 필요합니다. 이전 판의 기록은 읽을 수 있습니다. 원래 장부를 보존하고 `lead.py upgrade`로 새 사본에서 검토 조건과 미결을 다시 엽니다. 새 검토를 요청할 권한이 없으면 검토 상태를 미확인으로 남깁니다.

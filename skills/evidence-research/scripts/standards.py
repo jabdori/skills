@@ -80,7 +80,7 @@ def panel_topics(rule, role):
     return topics
 
 
-def review_input(book, gid, task, attempt, event):
+def review_digest(book, gid, task, attempt):
     """Compare the signer's report with the actual task, candidate and observed attempt."""
     response = book.events[attempt["proof"]]
     candidate = book.events[task["target"]]
@@ -139,7 +139,11 @@ def review_input(book, gid, task, attempt, event):
         digest not in seed and digest not in book.flow.team.report_digests,
         "a report cannot reuse an input or an earlier review",
     )
-    book.flow.team.report_digests.add(digest)
+    return digest
+
+
+def review_input(book, gid, task, attempt, event):
+    book.flow.team.report_digests.add(review_digest(book, gid, task, attempt))
 
 
 def accepted_reports(book, gid):

@@ -346,8 +346,13 @@ class Study:
         if kind == "decision":
             state = event["state"]
             require(state in STATES, eid + ": invalid state")
-            require(set(g["pending"]) <= set(refs), eid + ": address intervening instructions")
-            require(g["last"] in refs, eid + ": address the last event or child outcome")
+            absent = set(g["pending"]) - set(refs)
+            require(
+                not absent, eid + ": address intervening instructions " + ", ".join(sorted(absent))
+            )
+            require(
+                g["last"] in refs, eid + ": address the last event or child outcome " + g["last"]
+            )
             for child in g["children"]:
                 sub = self.goals[child]
                 if sub["decision"] and sub["last"] == sub["decision"]:
@@ -577,7 +582,7 @@ class Study:
         return "\n".join(out).encode()
 
 
-def load(root, check_view=True):
+def load(root, check_view=True, *, pivot=None):
     root = safe_folder(root)
     require(items(root) <= {"history", VIEW}, "unexpected files in study root")
     history = safe_folder(root / "history")
@@ -587,6 +592,8 @@ def load(root, check_view=True):
     for i, d in enumerate(dirs, 1):
         require(d.name == f"{i:08d}", "gap in history")
         book.read_batch(d)
+        if pivot is not None and book.heads[-1] == pivot:
+            book.flow.pivot = (pivot, book.flow.open_goals(book))
     if check_view:
         require(local(root, VIEW).read_bytes() == book.render(), "stale or edited reading view")
     return book
@@ -796,6 +803,22 @@ def main():
             )
         if verb == "impact":
             c.add_argument("event")
+        if verb == "next":
+            c.add_argument("--focus", help="goal addressed by an additional request")
+            c.add_argument("--since", help="check other work since the pre-request head")
+            c.add_argument(
+                "--observed", type=Path, help="independent inventory of the current scope"
+            )
+            c.add_argument(
+                "--forecast", type=Path, help="unreserved work and estimated resource units"
+            )
+            c.add_argument(
+                "--edition",
+                nargs=2,
+                action="append",
+                metavar=("GOAL", "FILE"),
+                help="compare the current primary file or a newly pinned manifest",
+            )
         if verb in ("start", "append"):
             c.add_argument("--observed", type=Path)
         if verb == "rebuild-view":
@@ -854,7 +877,11 @@ def main():
                     ),
                     "history-only cannot verify completion or updates",
                 )
-            book = load(root, check_view=command != "rebuild-view" and not raw_only)
+            book = load(
+                root,
+                check_view=command != "rebuild-view" and not raw_only,
+                pivot=args.since if command == "next" else None,
+            )
             if args.expect is not None:
                 expected(book, args.expect)
             if command in ("next", "intake", "impact", "brief", "progress"):
@@ -863,15 +890,34 @@ def main():
                 if command in ("brief", "progress"):
                     print(flow.brief(book, command))
                     return 0
-                result = (
-                    flow.status(book)
-                    if command == "next"
-                    else flow.scope(book)
-                    if command == "intake"
-                    else flow.trace(book, args.event)
-                )
+                code = 0
+                if command == "next":
+                    if args.observed:
+                        compare_scope(book, args.observed)
+                    if any(
+                        v is not None for v in (args.focus, args.since, args.edition, args.forecast)
+                    ):
+                        require(
+                            args.expect and args.observed,
+                            "supply --expect and --observed for this comparison",
+                        )
+                        result = flow.status(
+                            book,
+                            focus=args.focus,
+                            since=args.since,
+                            editions=args.edition or (),
+                            forecast=args.forecast,
+                        )
+                        expected(load(root), args.expect)
+                        code = int(bool(result["continuity"]["issues"]))
+                    else:
+                        result = flow.status(book)
+                else:
+                    result = (
+                        flow.scope(book) if command == "intake" else flow.trace(book, args.event)
+                    )
                 print(json.dumps(result, ensure_ascii=False, indent=2))
-                return 0
+                return code
             if command == "append":
                 fresh(root, book, args.batch, args.observed)
                 book = load(root)

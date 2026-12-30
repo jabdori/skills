@@ -14,6 +14,7 @@ UNITS = (
     "micros",
     "estimated_micros",
     "millis",
+    "person_minutes",
     "disk_bytes",
 )
 TYPES = (
@@ -53,6 +54,12 @@ LEVELS = ("unspecified", "configured", "admitted", "provider", "observed")
 
 def identity(x):
     return unicodedata.normalize("NFKC", label(x)).casefold()
+
+
+def compatible_model(pairs, model, family):
+    key = identity(model)
+    normalized = identity(family)
+    return pairs.setdefault(key, normalized) == normalized
 
 
 def instant(text):
@@ -809,10 +816,8 @@ class Coordinator:
             for tid in receipts:
                 review = self.attempts[self.tasks[tid]["current"]]
                 if review["model_source"] == "observed":
-                    model = identity(review["runtime"])
-                    family = identity(review["actual_family"])
                     require(
-                        pairs.setdefault(model, family) == family,
+                        compatible_model(pairs, review["runtime"], review["actual_family"]),
                         "one observed model cannot count as two families",
                     )
             from standards import panel_evidence
