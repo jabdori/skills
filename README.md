@@ -42,6 +42,10 @@ revisit if the change failed in practice. Stop at the plan.
 
 Use the [decision template](skills/evidence-research/assets/decision.md) to record criteria before seeing results. The [handoff template](skills/evidence-research/assets/handoff.md) tracks unresolved work and current approvals. An [optional Python tool](skills/evidence-research/references/checks.md) checks file versions, paired results and review records locally. A successful check does not establish that a claim is true or authorize an action.
 
+### Choosing the next action in the 3.2.0 candidate
+
+[Evidence Research](skills/evidence-research/SKILL.md) starts from the user's goal and the last supported decision. Defer work that depends on a pending result. When several workstreams fail, compare where they first diverge before choosing a shared or local fix. The [decision examples](skills/evidence-research/references/framing.md) and [handoff template](skills/evidence-research/assets/handoff.md) help preserve what was skipped, why, and what could reopen it.
+
 ### Keeping earlier work in scope in 3.1.0
 
 An additional request can change one task while the rest of a study stays open. [Check the work before and after the change](skills/evidence-research/references/continuity.md) with `study.py next`. It shows who can continue, which reports need a decision and which tasks are paused or awaiting evidence. Compare current editions and [estimate unreserved work](skills/evidence-research/references/coordination.md) in the project's own units, including staff time, equipment time, storage and cost. No rates or permissions are inferred.

@@ -252,6 +252,8 @@ def evidence(book, e):
     obj(receipt, "format lock records grades report", "trial evidence")
     require(receipt["format"] == VERSION, "wrong trial report")
     goal = book.goals[e["goal"]]
+    require(goal["plan"], "no active comparison plan; reconcile the latest instructions first")
+    require(goal["target"] == e["target"], "stale or wrong candidate for the current plan")
     fixed = {f["sha256"] for f in book.events[goal["plan"]].get("files", [])}
     given = {f["sha256"] for f in e["files"]}
     target = {f["sha256"] for f in book.events[e["target"]]["files"]}

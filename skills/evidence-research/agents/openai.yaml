@@ -1,4 +1,4 @@
 interface:
   display_name: "근거 기반 연구와 검증"
-  short_description: "정본·배정·실험·검토·적용판을 대조하고 실사용 결과로 다음 연구를 정합니다"
-  default_prompt: "$evidence-research 기존 연구 기록에서 목표와 판단 근거를 확인하고, 결과별 후속 연구와 실사용 검증 계획을 세워 주세요."
+  short_description: "근거에 따라 다음 연구를 고르고, 생략한 일과 판단을 다시 열 조건을 이어갑니다"
+  default_prompt: "$evidence-research 처음 목표와 지금까지의 근거를 대조해 다음에 무엇을 진행하고 무엇을 생략할지 판단해 주세요."

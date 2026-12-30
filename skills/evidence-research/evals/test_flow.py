@@ -227,6 +227,26 @@ class Workspace(unittest.TestCase):
 
 
 class Editorial(Workspace):
+    def test_reject_invalid_limits_before_writing_either_registration(self):
+        for limits in ({"tokens": 4}, {"calls": -1}, {"calls": True}, {"micros": None}):
+            definition = self.save("scope.json", dict(boot(), limits=limits))
+            for command in ("index", "prepare"):
+                with self.subTest(limits=limits, command=command):
+                    path = self.root / (command + ".json")
+                    message = self.instance(command, definition, path, code=2, tool=lead)
+                    self.assertIn("resource", message)
+                    self.assertFalse(path.exists())
+
+    def test_registered_units_survive_start_including_zero(self):
+        limits = {"input_tokens": 0, "output_tokens": 10}
+        definition = self.save("scope.json", dict(boot(), limits=limits))
+        inventory = self.root / "inventory.json"
+        self.instance("index", definition, inventory, tool=lead)
+        self.instance("prepare", definition, self.first, tool=lead)
+        current = self.instance("start", self.book, self.first, "--observed", inventory)
+        available = current["pipeline"]["costs"]
+        self.assertEqual({k: v["available"] for k, v in available.items()}, limits)
+
     def test_original_assignment_must_match_the_independent_inventory(self):
         fn = self.save("scope.json", boot())
         self.index = self.root / "observed"

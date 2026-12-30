@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from research import require, label, parse, local, checksum, indexed
 from study import load, encode, expected, private_file, compare_scope
 from standards import STANDARD, strengthen, promote
+from coord import amounts
 from workflow import check_references
 
 
@@ -23,6 +24,10 @@ def proposal(path):
         set(spec) - {"session"} == {"lead", "models", "limits", "goals", "sources", "direction"},
         "unexpected definition",
     )
+    # Do not issue a matching batch and inventory that the ledger would reject.
+    if isinstance(spec["limits"], dict) and "tokens" in spec["limits"]:
+        raise ValueError("invalid resource unit: use input_tokens and output_tokens separately")
+    amounts(spec["limits"])
     author = label(spec["lead"])
     goals = indexed(spec["goals"], "goals")
     root = next(iter(goals))

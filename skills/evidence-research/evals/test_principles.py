@@ -872,6 +872,14 @@ class Trials(Workspace):
         )
         self.assertEqual(self.current["pipeline"]["costs"]["micros"]["available"], 92)
 
+    def test_correction_invalidates_partial_comparison_before_evidence_replay(self):
+        receipt = self.start_trial([0, 1, 2, 3])
+        self.append([record("Update", "correction", origin="owner", files="observation")])
+        receipt["result"] = "partial"
+        reason = self.append([receipt], code=2)
+        self.assertIn("plan", reason)
+        self.assertNotIn("R", study.load(self.book).events)
+
     def test_comparison_cannot_authorize_untested_work(self):
         r = self.start_trial([0, 1, 2, 3])
         self.append([r])

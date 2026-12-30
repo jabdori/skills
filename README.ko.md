@@ -41,6 +41,10 @@ $evidence-research 접수 대기 시간을 줄이는 설계와 실험 계획을 
 
 [연구 결정서](skills/evidence-research/assets/decision.md)에 결과를 보기 전 판단 기준을 남기고, [인계 양식](skills/evidence-research/assets/handoff.md)에 미결 조건과 승인 범위를 정리할 수 있습니다. 선택 사항인 [검산 도구](skills/evidence-research/references/checks.md)는 파일의 판과 비교 결과, 검토 기록을 로컬에서 대조합니다. 검산을 통과해도 주장의 진위와 실제 실행 권한은 따로 확인해야 합니다.
 
+### 3.2.0 후보에서 다음 연구 고르기
+
+[총괄의 판단](skills/evidence-research/SKILL.md)에서 처음 목표와 이전 결정을 확인합니다. 원자료를 보기 전에 결과에 따라 달라질 작업까지 함께 맡기지 않습니다. 두 곳의 결과가 잘못됐을 때는 어디서 처음 어긋났는지 대조해 공통 변경과 국소 변경을 구분합니다. [판단 사례와 반대 조건](skills/evidence-research/references/framing.md)과 [인계 양식](skills/evidence-research/assets/handoff.md)에 무엇을 생략했고 언제 다시 열지 남기는 방법이 있습니다.
+
 ### 3.1.0에서 진행 중 추가 요청을 받았을 때
 
 [추가 지시 전후](skills/evidence-research/references/continuity.md)에 `study.py next`로 기존 목표, 실제 담당과 회수할 판단을 확인합니다. 독립적인 일은 계속하고, 중지·대기 중인 일은 재개 조건을 보존합니다. [남은 업무의 자원 수요](skills/evidence-research/references/coordination.md#남은-일의-자원-예측)는 인력과 기기 사용 시간, 비용, 저장 공간 등 각 연구에서 정한 단위로 비교할 수 있습니다. 도구는 단가를 가정하거나 권한을 변경하지 않습니다.
