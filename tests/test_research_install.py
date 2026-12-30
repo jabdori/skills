@@ -49,7 +49,7 @@ class InstallTests(unittest.TestCase):
         (self.p / "SKILL.md").write_bytes((self.p / "SKILL.md").read_bytes() + b"local")
         changes = self.perform(None,1)
         self.assertEqual(len(changes["pending"]), 1)
-        (self.u / "assets/decision.md").write_bytes(b"newer")
+        (self.u / sync.INTERFACE).write_bytes(b"newer")
         with self.assertRaisesRegex(ValueError,"destination changed"):
             self.perform(changes["seal"],0)
         self.assertTrue((self.p/"SKILL.md").read_bytes().endswith(b"local"))
@@ -68,7 +68,7 @@ class InstallTests(unittest.TestCase):
     def test_on_error_prior_installation_is_preserved(self):
         self.install()
         for d in (self.u,self.p):
-            (d/"assets/decision.md").write_bytes(b"earlier")
+            (d/sync.INTERFACE).write_bytes(b"earlier")
         preview = self.perform(None, 1)
         original = sync.write_file
         def fail(path, old, new):
@@ -79,4 +79,4 @@ class InstallTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "simulation"):
                 self.perform(preview["seal"], 0)
         for d in (self.u,self.p):
-            self.assertEqual((d/"assets/decision.md").read_bytes(), b"earlier")
+            self.assertEqual((d/sync.INTERFACE).read_bytes(), b"earlier")

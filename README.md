@@ -4,7 +4,7 @@
 
 | Skill | When to use it |
 | --- | --- |
-| [Evidence Research](skills/evidence-research/SKILL.md) | Compare alternatives, check claims against the original evidence and verify that a change worked in practice. |
+| [Evidence Research](skills/evidence-research/SKILL.md) | Delegate an open-ended research project, carry it through implementation, or ask for advice on its direction. |
 | [Independent Production](skills/independent-production/SKILL.md) | Have independent creators build websites or logos from the same brief and compare the results in context. |
 
 ## Install
@@ -23,52 +23,21 @@ Preview both with `npx skills add jabdori/skills --list`. To target a particular
 
 ## Evidence Research
 
-Start with the decision and the sources the agent can use. A research plan shows how the first observations would change the design and which work could be dropped. When competing explanations call for different actions, the agent tests a smaller question and brings the result back to the original decision. If you ask for implementation, the agent also checks the change in use and reopens assumptions that fail there. The guide and templates are in Korean.
+[The instructions](skills/evidence-research/SKILL.md) give the agent responsibility for keeping the original goal in view as the work evolves. You can delegate the outcome and let the agent decide when existing evidence is sufficient and when a closer look would change the decision.
 
 ```text
-Use $evidence-research to decide whether we should adopt the new intake process.
-Compare both versions on the same cases. Show which cases improved or regressed,
-flag missing observations and report what the data can actually support.
-Keep this review read-only.
+$evidence-research We changed the application form, but people keep asking the same questions.
+Find where they get stuck and fix what we can on our side.
 ```
 
-To plan research and implementation together, try a planning request.
+For advice alone, say so.
 
 ```text
-Use $evidence-research to plan how to shorten the wait at intake.
-Show what we would change for each outcome and which assumption we would
-revisit if the change failed in practice. Stop at the plan.
+$evidence-research We keep revising the same part. Is it time to reconsider the approach?
+Give me your opinion only.
 ```
 
-Use the [decision template](skills/evidence-research/assets/decision.md) to record criteria before seeing results. The [handoff template](skills/evidence-research/assets/handoff.md) tracks unresolved work and current approvals. An [optional Python tool](skills/evidence-research/references/checks.md) checks file versions, paired results and review records locally. A successful check does not establish that a claim is true or authorize an action.
-
-### Choosing the next action in the 3.2.0 candidate
-
-[Evidence Research](skills/evidence-research/SKILL.md) starts from the user's goal and the last supported decision. Defer work that depends on a pending result. When several workstreams fail, compare where they first diverge before choosing a shared or local fix. The [decision examples](skills/evidence-research/references/framing.md) and [handoff template](skills/evidence-research/assets/handoff.md) help preserve what was skipped, why, and what could reopen it.
-
-### Keeping earlier work in scope in 3.1.0
-
-An additional request can change one task while the rest of a study stays open. [Check the work before and after the change](skills/evidence-research/references/continuity.md) with `study.py next`. It shows who can continue, which reports need a decision and which tasks are paused or awaiting evidence. Compare current editions and [estimate unreserved work](skills/evidence-research/references/coordination.md) in the project's own units, including staff time, equipment time, storage and cost. No rates or permissions are inferred.
-
-### Independent acceptance in 3.0.0
-
-[Acceptance rules and migration](skills/evidence-research/references/acceptance.md) separate an author's report from an independent review. Comparative experiments and products require at least two formal reviewers, a critic and a separate auditor. Earlier records remain readable. Preserve the original, then use `lead.py upgrade` on a copy to reopen the relevant work for review. Missing reviewers or authority leave that work unresolved. A local check does not grant permission to publish or run a paid service.
-
-### Coordinate and recover a research project
-
-The [project workflow](skills/evidence-research/references/pipeline.md) connects each original instruction to the decisions it informed. The working document brings together a lead's own narrative, the current goals and the full evidence history. Use the [coverage guide](skills/evidence-research/references/coverage.md) when opening, resuming or handing over the project.
-
-| Question | Procedure |
-|---|---|
-| Who owns the work, who actually responded and what can they do? | [Assignments, review and authority](skills/evidence-research/references/coordination.md) |
-| Can another reviewer reconstruct the counts and identify reused cases? | [Study-specific checks](skills/evidence-research/references/reproduction.md) |
-| Was that exact edition used, and can the team recover it? | [Deployment, acceptance and recovery](skills/evidence-research/references/release.md) |
-
-New studies use `start` and a separately retained goal inventory. Existing histories remain readable and can adopt the project workflow. Host actions require separate permission. Installing the skill or writing a record does not launch a worker.
-
-Preserve the original request, corrections, failed trials, rejected alternatives, decisions and observations in use. Short studies keep the same evidence as longer ones for every step that took place. Use an existing authoritative record or, when writing is allowed, create a [private study directory](skills/evidence-research/references/operations.md). Keep evidence outside the skill and public deliverables.
-
-The [local study tool](skills/evidence-research/scripts/study.py) uses Python 3.9+ and the standard library. It updates a readable `RESEARCH.md` from the history, checks earlier revisions and open requirements, and supports backups and restoration to a new location. Read-only reviews leave the workspace intact.
+The skill contains a natural-language brief in Korean and its launcher settings. The [3.x tools and templates](archive/research-v3) remain available for older research records outside the installation.
 
 ### Maintain a single source
 
@@ -79,6 +48,8 @@ python3 -IB tools/sync_research.py --user "$HOME/.codex/skills/evidence-research
 ```
 
 Use only the destinations you need. The command reports a match (0), proposed changes (1) or errors (2). Review changes, then repeat with `--apply` followed by the returned `seal` value. Compare again after installation. The tool does not sync study data or remove unrelated files. If two skills share a name, select the intended location in the picker.
+
+If a previous installation contains older tools or personal files, the installer stops. Keep the whole old directory outside skill discovery paths before installing in a fresh location.
 
 ## Independent Production
 
@@ -145,7 +116,7 @@ Give each creator access to only their own copy. Filesystem isolation and model 
 
 ## Development
 
-Run the tests for both skills from the repository root with Python 3.9 or later.
+Use Python 3.9 or later at the repository root to check the installer, the production utility and the archived research tools.
 
 ```sh
 python3 -B -m unittest discover -s tests -v

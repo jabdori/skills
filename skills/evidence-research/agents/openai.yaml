@@ -1,4 +1,4 @@
 interface:
-  display_name: "근거 기반 연구와 검증"
-  short_description: "근거에 따라 다음 연구를 고르고, 생략한 일과 판단을 다시 열 조건을 이어갑니다"
-  default_prompt: "$evidence-research 처음 목표와 지금까지의 근거를 대조해 다음에 무엇을 진행하고 무엇을 생략할지 판단해 주세요."
+  display_name: "연구 총괄"
+  short_description: "처음 맡은 목표를 이어가며 무엇을 더 알아보고 어디까지 실행할지 판단합니다"
+  default_prompt: "$evidence-research 지금까지 논의한 목표를 바탕으로 이 일을 총괄해 주세요."
